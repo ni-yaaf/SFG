@@ -31,27 +31,30 @@ you control.
 
 ---
 
-## Step 1 — Put the code on GitHub (≈10 minutes)
+## Step 1 — Put the code on GitHub (≈5 minutes)
 
-GitHub is where your code lives. Your app's folder is this one (the project
-zip you received).
+**This folder is already a git repository** — everything is committed and
+ready. You only need to publish it.
 
-**Easiest way — GitHub Desktop:**
+**With GitHub Desktop (recommended):**
 
 1. Create a free account at [github.com](https://github.com)
    (click **Sign up** — you can use your Google account).
 2. Install **GitHub Desktop** from [desktop.github.com](https://desktop.github.com)
    and sign in.
-3. Click **File → Add local repository…** → choose this folder.
-   It will say it's not a repository yet → click **create a repository** →
-   name it `sfg-finance` → **Publish repository** (keep it **Private**).
+3. Click **File → Add local repository…** → choose this folder
+   (`sfg-finance`). It is recognized as a repository immediately.
+4. Click **Publish repository** → keep the name `sfg-finance`, keep
+   **Private** checked → **Publish**.
 
-**Without installing anything** (works too, but slower):
+**Or with the command line** (if you have git installed):
 
-1. Sign in to github.com → click **+** (top right) → **New repository** →
-   name it `sfg-finance` → **Private** → **Create**.
-2. On the repo page click **Add file → Upload files** and drag the contents of
-   this folder in (upload in a few batches if needed) → **Commit changes**.
+```bash
+# after creating an EMPTY private repo named sfg-finance on github.com:
+cd sfg-finance
+git remote add origin https://github.com/<your-username>/sfg-finance.git
+git push -u origin main
+```
 
 ## Step 2 — Put it online with Railway (≈10 minutes)
 
