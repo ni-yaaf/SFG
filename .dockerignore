@@ -1,0 +1,19 @@
+# things never shipped inside the image
+node_modules
+.next
+.git
+db/*.db
+db/storage
+dev.log
+server.log
+download
+upload
+examples
+skills
+mini-services
+tests
+scripts
+*.zip
+.env
+.DS_Store
+tsconfig.tsbuildinfo

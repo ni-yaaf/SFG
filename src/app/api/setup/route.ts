@@ -1,0 +1,157 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { db } from '@/lib/db';
+import { hashPassword } from '@/server/auth';
+import { seedCoa, nextAccountCode, CASH_BAND, BANK_BAND } from '@/server/accounting/coa';
+import { createPostedJournal } from '@/server/accounting/engine';
+
+// SFG — first-run setup wizard. Creates the administrator, company settings,
+// chart of accounts, the Fishing & Fish Sales division, default species,
+// cash/bank accounts (with opening balances posted to Opening Balance Equity)
+// and optionally loads the labelled demo dataset.
+
+const setupSchema = z.object({
+  admin: z.object({
+    name: z.string().min(2, 'Your name is required.'),
+    email: z.string().email('A valid email is required.'),
+    password: z.string().min(8, 'Password must be at least 8 characters.'),
+  }),
+  company: z.object({
+    name: z.string().default('Saimaa Family Group'),
+    address: z.string().default('Velidhoo, Noonu Atoll, Maldives'),
+    phone: z.string().default(''),
+    email: z.string().default(''),
+  }),
+  accounts: z
+    .array(
+      z.object({
+        name: z.string().min(1, 'Account name is required.'),
+        type: z.enum(['CASH', 'BANK']),
+        bankName: z.string().default(''),
+        accountNo: z.string().default(''),
+        openingCents: z.number().int().min(0).default(0),
+      })
+    )
+    .default([]),
+  loadDemo: z.boolean().default(false),
+});
+
+export async function GET() {
+  const userCount = await db.user.count();
+  const settings = await db.settings.findUnique({ where: { id: 'main' } });
+  return NextResponse.json({
+    needed: userCount === 0,
+    hasSettings: !!settings,
+    demoLoaded: settings?.demoLoaded ?? false,
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const existing = await db.user.count();
+  if (existing > 0) {
+    return NextResponse.json({ error: 'Setup already completed. Sign in instead.' }, { status: 409 });
+  }
+  const body = await req.json().catch(() => null);
+  const parsed = setupSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid setup data.' }, { status: 400 });
+  }
+  const p = parsed.data;
+  let demoError: string | null = null;
+
+  await db.$transaction(async (tx) => {
+    await tx.settings.create({
+      data: {
+        id: 'main',
+        companyName: p.company.name,
+        tradingName: 'SFG',
+        address: p.company.address,
+        phone: p.company.phone,
+        email: p.company.email,
+      },
+    });
+    await tx.user.create({
+      data: {
+        name: p.admin.name,
+        email: p.admin.email.toLowerCase().trim(),
+        passwordHash: hashPassword(p.admin.password),
+        role: 'ADMIN',
+      },
+    });
+    await seedCoa(tx);
+    await tx.division.create({
+      data: {
+        code: 'FISH',
+        name: 'Fishing & Fish Sales',
+        description: 'SFG core division: fishing trips, fish sales and agent shipments.',
+        status: 'ACTIVE',
+        allocation: 100,
+        isDefault: true,
+      },
+    });
+    const species = [
+      { name: 'Skipjack Tuna', localName: 'Kalhubilamas' },
+      { name: 'Yellowfin Tuna', localName: 'Reethibodu' },
+      { name: 'Bigeye Scad', localName: 'Mushimas' },
+      { name: 'Rainbow Runner', localName: 'Bodufolhu' },
+      { name: 'Mahi-Mahi', localName: '' },
+      { name: 'Grouper', localName: 'Faana' },
+      { name: 'Red Snapper', localName: 'Ginimas' },
+    ];
+    for (const s of species) {
+      await tx.fishSpecies.create({ data: { name: s.name, localName: s.localName } });
+    }
+    const accounts = await tx.account.findMany();
+    const byCode = new Map(accounts.map((a) => [a.code, a]));
+    const openingEquity = byCode.get('3900')!;
+    for (const acc of p.accounts) {
+      const code = await nextAccountCode(tx, acc.type === 'CASH' ? CASH_BAND : BANK_BAND, acc.type);
+      const gl = await tx.account.create({
+        data: { code, name: acc.name, type: 'ASSET', category: acc.type === 'CASH' ? 'CASH' : 'BANK' },
+      });
+      const bank = await tx.bankAccount.create({
+        data: {
+          name: acc.name,
+          type: acc.type,
+          bankName: acc.bankName,
+          accountNo: acc.accountNo,
+          accountId: gl.id,
+          openingCents: acc.openingCents,
+        },
+      });
+      if (acc.openingCents > 0) {
+        await createPostedJournal(tx, {
+          date: new Date(),
+          memo: `Opening balance — ${acc.name}`,
+          sourceModule: 'OPENING',
+          sourceType: 'OPENING_BALANCE',
+          sourceId: bank.id,
+          lines: [
+            { accountId: gl.id, debit: acc.openingCents, bankAccountId: bank.id, memo: 'Opening balance' },
+            { accountId: openingEquity.id, credit: acc.openingCents, memo: 'Opening balance equity' },
+          ],
+        });
+      }
+    }
+    await tx.auditLog.create({
+      data: {
+        actor: p.admin.email,
+        action: 'SETUP',
+        entity: 'System',
+        summary: `Initial setup completed — admin ${p.admin.email}, ${p.accounts.length} cash/bank account(s)`,
+      },
+    });
+  });
+
+  if (p.loadDemo) {
+    try {
+      const { seedDemoData } = await import('@/server/demo/seed');
+      const result = await seedDemoData();
+      demoError = result.error ?? null;
+    } catch (e) {
+      demoError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  return NextResponse.json({ ok: true, demoLoaded: p.loadDemo && !demoError, demoError });
+}

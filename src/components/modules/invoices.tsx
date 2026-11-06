@@ -1,0 +1,312 @@
+'use client';
+
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { api, useApi } from '@/lib/api-client';
+import { EmptyState, InlineSpinner, Money, SectionCard, StatusBadge } from '@/components/shared';
+import { fmtDate } from '@/lib/dates';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useAppCtx } from '@/store/app-ctx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { fmtMVR } from '@/lib/money';
+
+// SFG — invoices. Generated from posted sales, printable, PDF-exportable.
+// Payment status only ever changes through real customer payments.
+
+interface InvoiceRow {
+  id: string;
+  invoiceNo: string;
+  saleNo: string | null;
+  date: string;
+  dueDate: string | null;
+  status: string;
+  customerName: string;
+  subtotalCents: number;
+  discountCents: number;
+  totalCents: number;
+  paidCents: number;
+  openCents: number;
+  paymentTerms: string;
+  notes: string;
+  lines: { speciesName: string; weightG: number; pieces: number | null; unitPriceCents: number; lineTotalCents: number }[];
+}
+
+export function InvoicesModule() {
+  const ctx = useAppCtx((s) => s.ctx);
+  const { data, loading, refresh } = useApi<{
+    rows: InvoiceRow[];
+    totals: { issued: number; unpaid: number; openCents: number };
+  }>('/api/invoices');
+  const [preview, setPreview] = useState<InvoiceRow | null>(null);
+  const [genOpen, setGenOpen] = useState(false);
+
+  // sales without invoices
+  const { data: salesData, refresh: refreshSales } = useApi<{ rows: { id: string; saleNo: string; customerName: string; totalCents: number; invoiceId: string | null; status: string }[] }>('/api/sales?status=POSTED');
+  const uninvoiced = (salesData?.rows ?? []).filter((s) => !s.invoiceId);
+
+  const buildPdf = (inv: InvoiceRow) => {
+    const settings = ctx?.settings;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const W = 210;
+    // header band
+    doc.setFillColor(31, 42, 65);
+    doc.rect(0, 0, W, 28, 'F');
+    doc.setTextColor(201, 162, 39);
+    doc.setFontSize(16);
+    doc.text(settings?.companyName ?? 'Saimaa Family Group', 14, 12);
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(9);
+    doc.text(settings?.address ?? 'Velidhoo, Noonu Atoll, Maldives', 14, 18);
+    doc.text([settings?.phone, settings?.email].filter(Boolean).join(' · ') || 'SFG — Finance & Operations', 14, 23);
+    doc.setTextColor(20, 20, 20);
+    doc.setFontSize(20);
+    doc.text('INVOICE', W - 14, 16, { align: 'right' });
+    doc.setFontSize(10);
+    doc.text(inv.invoiceNo, W - 14, 22, { align: 'right' });
+
+    // meta block
+    let y = 40;
+    const meta: [string, string][] = [
+      ['Billed to', inv.customerName],
+      ['Invoice date', fmtDate(inv.date)],
+      ['Payment due', inv.dueDate ? fmtDate(inv.dueDate) : '—'],
+      ['Sale reference', inv.saleNo ?? '—'],
+    ];
+    meta.forEach(([k, v], i) => {
+      const x = i % 2 === 0 ? 14 : W / 2 + 10;
+      const yy = y + Math.floor(i / 2) * 9;
+      doc.setTextColor(120, 120, 120);
+      doc.setFontSize(8);
+      doc.text(k.toUpperCase(), x, yy);
+      doc.setTextColor(20, 20, 20);
+      doc.setFontSize(10);
+      doc.text(v, x, yy + 5);
+    });
+    y += 28;
+
+    // lines table
+    autoTable(doc, {
+      startY: y,
+      head: [['Description', 'Weight', 'Pieces', 'Unit price', 'Amount']],
+      body: inv.lines.map((l) => [
+        l.speciesName,
+        `${(l.weightG / 1000).toFixed(2)} kg`,
+        l.pieces ? String(l.pieces) : '—',
+        fmtMVR(l.unitPriceCents),
+        fmtMVR(l.lineTotalCents),
+      ]),
+      theme: 'grid',
+      styles: { fontSize: 9 },
+      headStyles: { fillColor: [31, 42, 65], textColor: [255, 255, 255] as [number, number, number] },
+      columnStyles: { 1: { halign: 'right' as const }, 2: { halign: 'right' as const }, 3: { halign: 'right' as const }, 4: { halign: 'right' as const } },
+    });
+    y = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 40;
+
+    // totals block
+    y += 8;
+    const rows: [string, string][] = [
+      ['Subtotal', fmtMVR(inv.subtotalCents)],
+      ['Discount', `- ${fmtMVR(inv.discountCents)}`],
+      ['Total', fmtMVR(inv.totalCents)],
+      ['Paid', fmtMVR(inv.paidCents)],
+      ['Outstanding', fmtMVR(Math.max(inv.openCents, 0))],
+    ];
+    rows.forEach(([k, v], i) => {
+      const bold = i >= 2;
+      doc.setFontSize(bold ? 11 : 9);
+      if (bold) doc.setFont('helvetica', 'bold');
+      doc.text(k, W - 70, y + i * 7);
+      doc.text(v, W - 14, y + i * 7, { align: 'right' });
+      if (bold) doc.setFont('helvetica', 'normal');
+    });
+
+    // footer
+    doc.setFontSize(8);
+    doc.setTextColor(120, 120, 120);
+    doc.text(`Payment terms: ${inv.paymentTerms}`, 14, 282);
+    doc.text('Thank you for your business. — Saimaa Family Group', 14, 287);
+    doc.text(`Generated by SFG Finance & Operations on ${new Date().toLocaleDateString('en-GB')}`, 14, 292);
+    return doc;
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <SectionCard title="Invoices issued"><p className="text-lg font-semibold tabular">{data?.totals.issued ?? 0}</p></SectionCard>
+        <SectionCard title="Unpaid"><p className="text-lg font-semibold tabular">{data?.totals.unpaid ?? 0}</p></SectionCard>
+        <SectionCard title="Open amount"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.openCents ?? 0)}</p></SectionCard>
+      </div>
+
+      <SectionCard
+        title="Invoices"
+        description="Printing or exporting never marks an invoice paid — payment status only changes through real customer payments."
+        action={
+          <Button size="sm" onClick={() => setGenOpen(true)} disabled={uninvoiced.length === 0}>
+            Generate from sale
+          </Button>
+        }
+      >
+        {loading && !data ? (
+          <InlineSpinner />
+        ) : (data?.rows ?? []).length === 0 ? (
+          <EmptyState title="No invoices yet" hint="Create an invoice from a posted sale, or tick “Generate an invoice” in the sale form." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b text-left text-muted-foreground">
+                  <th className="p-2 font-medium">Invoice</th>
+                  <th className="p-2 font-medium">Date</th>
+                  <th className="p-2 font-medium">Customer</th>
+                  <th className="p-2 text-right font-medium">Total</th>
+                  <th className="p-2 text-right font-medium">Paid</th>
+                  <th className="p-2 text-right font-medium">Open</th>
+                  <th className="p-2 font-medium">Due</th>
+                  <th className="p-2 font-medium">Status</th>
+                  <th className="p-2 font-medium" />
+                </tr>
+              </thead>
+              <tbody>
+                {(data?.rows ?? []).map((inv) => (
+                  <tr key={inv.id} className="border-b">
+                    <td className="p-2">{inv.invoiceNo}</td>
+                    <td className="p-2 tabular whitespace-nowrap">{fmtDate(inv.date)}</td>
+                    <td className="p-2">{inv.customerName}</td>
+                    <td className="p-2 text-right"><Money cents={inv.totalCents} /></td>
+                    <td className="p-2 text-right"><Money cents={inv.paidCents} /></td>
+                    <td className="p-2 text-right"><Money cents={inv.openCents} colored /></td>
+                    <td className="p-2 tabular">{inv.dueDate ? fmtDate(inv.dueDate) : '—'}</td>
+                    <td className="p-2"><StatusBadge status={inv.status} /></td>
+                    <td className="p-2">
+                      <div className="flex gap-1">
+                        <Button size="sm" variant="outline" onClick={() => setPreview(inv)}>View</Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            buildPdf(inv).save(`SFG-invoice-${inv.invoiceNo}.pdf`);
+                          }}
+                        >
+                          PDF
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
+
+      {/* preview */}
+      <Dialog open={!!preview} onOpenChange={(o) => !o && setPreview(null)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto sfg-scroll print-area">
+          {preview ? (
+            <>
+              <DialogHeader className="no-print">
+                <DialogTitle>{preview.invoiceNo} — {preview.customerName}</DialogTitle>
+              </DialogHeader>
+              <div className="space-y-3 text-sm">
+                <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+                  <span>Date {fmtDate(preview.date)} · due {preview.dueDate ? fmtDate(preview.dueDate) : '—'}</span>
+                  <StatusBadge status={preview.status} />
+                </div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b text-left text-muted-foreground">
+                      <th className="p-2 font-medium">Species</th>
+                      <th className="p-2 text-right font-medium">Weight</th>
+                      <th className="p-2 text-right font-medium">Unit price</th>
+                      <th className="p-2 text-right font-medium">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.lines.map((l, i) => (
+                      <tr key={i} className="border-b">
+                        <td className="p-2">{l.speciesName}</td>
+                        <td className="p-2 text-right tabular">{(l.weightG / 1000).toFixed(2)} kg</td>
+                        <td className="p-2 text-right tabular">{fmtMVR(l.unitPriceCents)}/kg</td>
+                        <td className="p-2 text-right"><Money cents={l.lineTotalCents} /></td>
+                      </tr>
+                    ))}
+                    <tr className="border-b bg-muted/40">
+                      <td className="p-2" colSpan={3}>Subtotal</td>
+                      <td className="p-2 text-right"><Money cents={preview.subtotalCents} /></td>
+                    </tr>
+                    {preview.discountCents > 0 ? (
+                      <tr className="border-b">
+                        <td className="p-2" colSpan={3}>Discount</td>
+                        <td className="p-2 text-right">− <Money cents={preview.discountCents} /></td>
+                      </tr>
+                    ) : null}
+                    <tr className="border-b font-semibold">
+                      <td className="p-2" colSpan={3}>Total</td>
+                      <td className="p-2 text-right"><Money cents={preview.totalCents} /></td>
+                    </tr>
+                    <tr className="border-b">
+                      <td className="p-2" colSpan={3}>Paid</td>
+                      <td className="p-2 text-right"><Money cents={preview.paidCents} /></td>
+                    </tr>
+                    <tr className="border-b font-semibold">
+                      <td className="p-2" colSpan={3}>Outstanding</td>
+                      <td className="p-2 text-right"><Money cents={preview.openCents} colored /></td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p className="text-xs text-muted-foreground">Payment terms: {preview.paymentTerms}</p>
+                {preview.notes ? <p className="text-xs text-muted-foreground">Notes: {preview.notes}</p> : null}
+                <div className="no-print flex flex-wrap justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      buildPdf(preview).save(`SFG-invoice-${preview.invoiceNo}.pdf`);
+                    }}
+                  >
+                    Download PDF
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => window.print()}>Print</Button>
+                </div>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* generate from sale */}
+      <Dialog open={genOpen} onOpenChange={setGenOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Generate invoice from a posted sale</DialogTitle>
+            <p className="text-xs text-muted-foreground">Only sales without an invoice are listed.</p>
+          </DialogHeader>
+          <div className="max-h-72 space-y-2 overflow-y-auto sfg-scroll">
+            {uninvoiced.map((s) => (
+              <button
+                key={s.id}
+                className="flex w-full items-center justify-between rounded-lg border p-2 text-left text-xs transition hover:border-[color:var(--gold)]"
+                onClick={async () => {
+                  try {
+                    await api.post('/api/invoices', { saleId: s.id });
+                    toast.success('Invoice generated.');
+                    setGenOpen(false);
+                    void refresh();
+                    void refreshSales();
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'Failed.');
+                  }
+                }}
+              >
+                <span>{s.saleNo} — {s.customerName}</span>
+                <Money cents={s.totalCents} />
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
