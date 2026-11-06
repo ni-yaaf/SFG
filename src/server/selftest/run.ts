@@ -538,27 +538,30 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
 
         // ================= 17. duplicate detection =================
         await run('Duplicate transaction detection', async () => {
-          // the import path skips rows matching a posted tx within 7 days
+          // Exercises the PRODUCTION detector (src/server/posting/duplicates.ts)
+          // — the same function the transactions API and CSV import use.
+          const { findDuplicate } = await import('@/server/posting/duplicates');
           const existing = await tx.transaction.findFirstOrThrow({ where: { type: 'EXPENSE', description: 'Test fuel' } });
-          const candidates = await tx.transaction.findMany({ where: { status: 'POSTED', type: 'EXPENSE' } });
-          const dup = candidates.find(
-            (p) => p.id !== existing.id && p.type === existing.type && p.amountCents === existing.amountCents && p.description === existing.description && Math.abs(p.date.getTime() - existing.date.getTime()) <= 7 * 86400000
-          );
-          // same description+amount+type within 7 days must be detectable
-          const cloned = await tx.transaction.create({
-            data: {
-              ref: 'TX-TEST-DUP', date: new Date(existing.date.getTime() + 86400000), type: existing.type,
-              amountCents: existing.amountCents, description: existing.description, status: 'POSTED',
-              postedAt: new Date(),
-            },
+          const base = { id: '', ref: '', type: existing.type, amountCents: existing.amountCents, description: existing.description, date: existing.date };
+          // 1) a clone within the 7-day window (same type, amount, description) must be flagged
+          const clone = { ...base, id: 'clone-1', date: new Date(existing.date.getTime() + 86400000) };
+          assert(findDuplicate([clone], existing) !== undefined, 'production detector failed to flag the in-window clone');
+          // 2) the same clone is still found among the full posted set
+          const posted = await tx.transaction.findMany({
+            where: { status: 'POSTED', type: 'EXPENSE' },
+            select: { id: true, ref: true, type: true, amountCents: true, description: true, date: true },
           });
-          const dup2 = candidates.concat([cloned]).find(
-            (p) => p.id !== existing.id && p.type === existing.type && p.amountCents === existing.amountCents && p.description === existing.description && Math.abs(p.date.getTime() - existing.date.getTime()) <= 7 * 86400000 && p.id !== existing.id
-          );
-          assert(!!dup2, 'duplicate detector failed to find the clone');
-          await tx.transaction.delete({ where: { id: cloned.id } });
-          void dup;
-          return `A cloned expense within 7 days (same type, amount, description) is detected and flagged for review.`;
+          assert(findDuplicate(posted.concat([clone]), existing) !== undefined, 'production detector failed within the posted set');
+          // 3) outside the 7-day window it must NOT be flagged
+          const far = { ...base, id: 'clone-2', date: new Date(existing.date.getTime() + 8 * 86400000) };
+          assert(findDuplicate([far], existing) === undefined, 'detector flagged a transaction outside the 7-day window');
+          // 4) a different amount must NOT be flagged
+          const otherAmount = { ...base, id: 'clone-3', amountCents: existing.amountCents + 100 };
+          assert(findDuplicate([otherAmount], existing) === undefined, 'detector flagged a different amount');
+          // 5) a different description must NOT be flagged
+          const otherDesc = { ...base, id: 'clone-4', description: 'Test fuel (different)' };
+          assert(findDuplicate([otherDesc], existing) === undefined, 'detector flagged a different description');
+          return `Production detector verified: same type+amount+description within 7 days flagged; outside window / different amount / different description are not.`;
         });
 
         // final global integrity: trial balance & balance sheet after everything

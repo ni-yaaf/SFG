@@ -4,12 +4,13 @@ import { db } from '@/lib/db';
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, mimeFor } from '@/lib/filetypes';
 
 // Documents live outside the app tree under db/storage and are served only
 // through the authenticated /api/documents/[id] endpoint.
 
 const STORAGE_DIR = path.join(process.cwd(), 'db', 'storage');
-const MAX_BYTES = 8 * 1024 * 1024; // 8 MB per file
+const MAX_BYTES = MAX_UPLOAD_BYTES; // 8 MB per file
 
 export const GET = guard(async (req: NextRequest) => {
   const u = new URL(req.url);
@@ -26,6 +27,8 @@ export const POST = guard(async (req: NextRequest) => {
   const file = form.get('file') as File | null;
   if (!file) throw new ApiError('file is required.');
   if (file.size > MAX_BYTES) throw new ApiError(`File too large (max ${MAX_BYTES / 1024 / 1024} MB).`);
+  if (!isAllowedUpload(file.name))
+    throw new ApiError(`File type not allowed. Allowed extensions: ${ALLOWED_EXTENSIONS.join(', ')}.`);
   const category = String(form.get('category') ?? 'OTHER');
   const transactionId = String(form.get('transactionId') ?? '') || null;
   const divisionId = String(form.get('divisionId') ?? '') || null;
@@ -39,7 +42,7 @@ export const POST = guard(async (req: NextRequest) => {
     data: {
       filename: file.name,
       storageKey,
-      mimeType: file.type || 'application/octet-stream',
+      mimeType: mimeFor(file.name), // server-derived; never trust the client MIME
       sizeBytes: file.size,
       category,
       transactionId,

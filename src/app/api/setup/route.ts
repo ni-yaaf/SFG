@@ -10,6 +10,23 @@ import { createPostedJournal } from '@/server/accounting/engine';
 // cash/bank accounts (with opening balances posted to Opening Balance Equity)
 // and optionally loads the labelled demo dataset.
 
+// Light in-memory limiter: setup is only reachable before the first user
+// exists; this throttles abuse of the wizard in that window. (Instance-local;
+// a serious brute-force shield belongs to the hosting layer / reverse proxy.)
+const SETUP_WINDOW_MS = 10 * 60 * 1000;
+const SETUP_MAX_ATTEMPTS = 10;
+const setupAttempts = new Map<string, { n: number; first: number }>();
+function setupRateLimited(key: string): boolean {
+  const now = Date.now();
+  const a = setupAttempts.get(key);
+  if (!a || now - a.first > SETUP_WINDOW_MS) {
+    setupAttempts.set(key, { n: 1, first: now });
+    return false;
+  }
+  a.n += 1;
+  return a.n > SETUP_MAX_ATTEMPTS;
+}
+
 const setupSchema = z.object({
   admin: z.object({
     name: z.string().min(2, 'Your name is required.'),
@@ -47,6 +64,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const ip = (req.headers.get('x-forwarded-for') ?? 'local').split(',')[0].trim();
+  if (setupRateLimited(ip)) {
+    return NextResponse.json({ error: 'Too many setup attempts. Try again in a few minutes.' }, { status: 429 });
+  }
   const existing = await db.user.count();
   if (existing > 0) {
     return NextResponse.json({ error: 'Setup already completed. Sign in instead.' }, { status: 409 });

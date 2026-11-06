@@ -95,11 +95,25 @@ export async function getAccountBalances(f: { to?: Date } = {}, client: Client =
 }
 
 export async function getGeneralLedger(accountId: string, f: LedgerFilter = {}, client: Client = db) {
-  const entries = await postedEntries(client, f);
   const account = await client.account.findUnique({ where: { id: accountId } });
   if (!account) throw new Error('Account not found');
   const isDebitNormal = account.type === 'ASSET' || account.type === 'EXPENSE';
-  let running = 0;
+  // Opening balance: every posted line of this account BEFORE the reporting
+  // period, so a mid-history report still shows correct running balances.
+  let opening = 0;
+  if (f.from) {
+    const prior = await client.journalEntry.findMany({
+      where: { status: 'POSTED', date: { lt: f.from } },
+      include: { lines: { where: { accountId } } },
+    });
+    for (const e of prior) {
+      for (const l of e.lines) {
+        opening += isDebitNormal ? l.debitCents - l.creditCents : l.creditCents - l.debitCents;
+      }
+    }
+  }
+  const entries = await postedEntries(client, f);
+  let running = opening;
   const rows: { date: Date; ref: string; memo: string; debit: number; credit: number; balance: number; entryId: string }[] = [];
   for (const e of entries) {
     for (const l of e.lines) {
@@ -116,7 +130,7 @@ export async function getGeneralLedger(accountId: string, f: LedgerFilter = {}, 
       });
     }
   }
-  return { account, rows, closing: running };
+  return { account, opening, rows, closing: running };
 }
 
 // ---------- AR / AP subledgers ----------

@@ -12,7 +12,9 @@ the clicks. Total time: about 20–30 minutes.
 - Automatic backups you can download any time from inside the app
 
 **What it costs:** about **US$5/month** (Railway Hobby plan — the smallest paid
-plan; it already includes the server and the private disk).
+plan; it already includes the server and the private disk). Genuinely $0
+options exist — see ["Hosting at zero cost"](#hosting-at-zero-cost-honest-options)
+below.
 
 ---
 
@@ -31,6 +33,42 @@ you control.
 
 ---
 
+## Hosting at zero cost (honest options)
+
+First, what does **not** work, so you don't spend an evening on it:
+
+- **GitHub Pages** only serves *static files* (HTML/CSS/JS produced ahead of
+  time). SFG Finance is a *live server application* — sign-in (NextAuth), the
+  SQLite accounting engine and the API routes all need a running Node process
+  and a writable disk. GitHub Pages cannot run any of that, so it can never
+  host this app.
+- **Free tiers of Render / Vercel / Netlify** can run the server but give you
+  **no persistent disk** — the SQLite file is wiped whenever the service
+  sleeps or restarts. Fine for a demo, fatal for a ledger.
+
+What actually works at US$0:
+
+1. **Oracle Cloud "Always Free"** (the real always-free cloud): you get a
+   small ARM VM (up to 4 cores / 24 GB RAM) and 200 GB disk, free forever,
+   running in *your* account. Install Docker, run this app's container, point
+   a free domain or IP at it. This is the only big-cloud option that is
+   genuinely $0 with a persistent disk. Downsides: signup requires a credit
+   card (for identity, not charged), and popular regions sometimes run out of
+   free capacity — you may need to retry.
+2. **Self-host on an always-on PC** (home or office): any spare computer runs
+   the Docker container; you reach it from your phone/laptop via a free
+   **Cloudflare Tunnel** (no open ports, no domain cost). Downsides: the app
+   is only as available as that computer and your power/internet.
+3. **Railway Hobby (US$5/mo)** — what this guide walks through. You pay for
+   zero-maintenance: deploys from GitHub, snapshots, no server to babysit.
+
+Our honest recommendation: start on Railway to get running today, and if the
+$5 matters, move to Oracle Always Free with the same Docker image — the app,
+backups and data move as-is. Whichever you choose, **keep the GitHub repo
+private** and keep taking the in-app JSON backups.
+
+---
+
 ## Step 1 — Put the code on GitHub (≈5 minutes)
 
 **This folder is already a git repository** — everything is committed and
@@ -38,13 +76,12 @@ ready. You only need to publish it.
 
 **With GitHub Desktop (recommended):**
 
-1. Create a free account at [github.com](https://github.com)
-   (click **Sign up** — you can use your Google account).
-2. Install **GitHub Desktop** from [desktop.github.com](https://desktop.github.com)
-   and sign in.
-3. Click **File → Add local repository…** → choose this folder
+1. You already have a GitHub account — just install **GitHub Desktop** from
+   [desktop.github.com](https://desktop.github.com) and sign in.
+   (Skip this if you already have it.)
+2. Click **File → Add local repository…** → choose this folder
    (`sfg-finance`). It is recognized as a repository immediately.
-4. Click **Publish repository** → keep the name `sfg-finance`, keep
+3. Click **Publish repository** → keep the name `sfg-finance`, keep
    **Private** checked → **Publish**.
 
 **Or with the command line** (if you have git installed):

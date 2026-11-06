@@ -20,7 +20,7 @@ export function AccountingModule() {
 
   const { data: coa } = useApi<{ rows: { id: string; code: string; name: string; type: string; category: string; debitCents: number; creditCents: number; balanceCents: number }[] }>(view === 'coa' ? '/api/accounting?view=coa' : null, [view]);
   const { data: tb } = useApi<{ rows: { code: string; name: string; type: string; debit: number; credit: number; balance: number }[]; totalDebit: number; totalCredit: number; balanced: boolean }>(view === 'trial-balance' ? '/api/accounting?view=trial-balance' : null, [view]);
-  const { data: gl } = useApi<{ account: { code: string; name: string }; rows: { date: string; ref: string; memo: string; debit: number; credit: number; balance: number }[]; closing: number }>(
+  const { data: gl } = useApi<{ account: { code: string; name: string }; opening: number; rows: { date: string; ref: string; memo: string; debit: number; credit: number; balance: number }[]; closing: number }>(
     view === 'ledger' && accountId ? `/api/accounting?view=ledger&accountId=${accountId}${glFrom ? `&from=${glFrom}` : ''}${glTo ? `&to=${glTo}` : ''}` : null,
     [view, accountId, glFrom, glTo]
   );
@@ -171,7 +171,10 @@ export function AccountingModule() {
                     ))}
                   </tbody>
                 </table>
-                <p className="mt-2 text-xs text-muted-foreground">Closing balance: <Money cents={gl.closing} /></p>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {glFrom ? <>Opening balance: <Money cents={gl.opening} /> · </> : null}
+                  Closing balance: <Money cents={gl.closing} />
+                </p>
               </div>
             )}
           </TabsContent>

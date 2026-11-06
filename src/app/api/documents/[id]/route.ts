@@ -3,6 +3,7 @@ import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, isSafeInline, mimeFor } from '@/lib/filetypes';
 
 // GET /api/documents/[id]?download=1 — auth-gated file access
 // PATCH — replace (history preserved via replacedById)
@@ -16,10 +17,14 @@ export const GET = guard(async (req: NextRequest, { params }) => {
   try {
     const buf = await readFile(path.join(STORAGE_DIR, doc.storageKey));
     const download = new URL(req.url).searchParams.get('download') === '1';
+    // Inline display only for a safe whitelist (PDF/images); anything else
+    // downloads. Content-Type is derived server-side from the extension.
+    const inline = !download && isSafeInline(doc.filename);
     return new NextResponse(new Uint8Array(buf), {
       headers: {
-        'Content-Type': doc.mimeType,
-        'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(doc.filename)}"`,
+        'Content-Type': mimeFor(doc.filename),
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${encodeURIComponent(doc.filename)}"`,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'private, max-age=0',
       },
     });
@@ -42,6 +47,9 @@ export const PATCH = guard(async (req: NextRequest, { params }) => {
     const form = await req.formData();
     const file = form.get('file') as File | null;
     if (!file) throw new ApiError('file is required for replace.');
+    if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(`File too large (max ${MAX_UPLOAD_BYTES / 1024 / 1024} MB).`);
+    if (!isAllowedUpload(file.name))
+      throw new ApiError(`File type not allowed. Allowed extensions: ${ALLOWED_EXTENSIONS.join(', ')}.`);
     const { randomBytes } = await import('node:crypto');
     const { writeFile } = await import('node:fs/promises');
     const storageKey = `${randomBytes(12).toString('hex')}-${file.name.replace(/[^\w.-]/g, '_')}`;
@@ -50,7 +58,7 @@ export const PATCH = guard(async (req: NextRequest, { params }) => {
       data: {
         filename: file.name,
         storageKey,
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: mimeFor(file.name),
         sizeBytes: file.size,
         category: doc.category,
         transactionId: doc.transactionId,

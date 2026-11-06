@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { submitEntry } from '@/server/posting/dispatch';
+import { findDuplicate } from '@/server/posting/duplicates';
 
 // GET /api/transactions — searchable, sortable, filterable list.
 // ?q=&type=&status=&divisionId=&customerId=&supplierId=&loanId=&from=&to=&page=&pageSize=&sort=&dir=
@@ -61,14 +62,7 @@ export const GET = guard(async (req: NextRequest) => {
   });
   for (const t of rows) {
     if (t.status !== 'POSTED') continue;
-    const dup = postedAll.find(
-      (p) =>
-        p.id !== t.id &&
-        p.type === t.type &&
-        p.amountCents === t.amountCents &&
-        p.description === t.description &&
-        Math.abs(p.date.getTime() - t.date.getTime()) <= 7 * 86400000
-    );
+    const dup = findDuplicate(postedAll, t);
     if (dup) duplicateOf[t.id] = dup.ref;
   }
 
@@ -107,13 +101,15 @@ export const POST = guard(async (req: NextRequest, { session }) => {
       if (!isFinite(amountCents) || amountCents <= 0) throw new ApiError('Invalid amount.');
       const type = (iType >= 0 ? cols[iType] : 'expense').toUpperCase().replace(/\s+/g, '_');
       const mappedType = type === 'INCOME' || type === 'OTHER_INCOME' ? 'INCOME' : 'EXPENSE';
-      // duplicate detection against posted transactions
+      // duplicate detection against posted transactions (production detector)
       const candidateDate = new Date(cols[iDate]);
       const description = (iDescription >= 0 ? cols[iDescription] : 'Imported') || 'Imported';
-      const existing = await db.transaction.findFirst({
+      const postedSame = await db.transaction.findMany({
         where: { status: 'POSTED', type: mappedType, amountCents, description },
+        select: { id: true, ref: true, type: true, amountCents: true, description: true, date: true },
       });
-      if (existing && Math.abs(existing.date.getTime() - candidateDate.getTime()) <= 7 * 86400000) {
+      const existing = findDuplicate(postedSame, { id: '__import__', ref: '', type: mappedType, amountCents, description, date: candidateDate });
+      if (existing) {
         results.push({ row: rowNo, error: `Possible duplicate of ${existing.ref} — skipped.`, duplicateOf: existing.ref });
         continue;
       }

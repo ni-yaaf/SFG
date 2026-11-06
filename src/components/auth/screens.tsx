@@ -23,7 +23,7 @@ export function SetupWizard() {
     { name: 'Cash on Hand', type: 'CASH', bankName: '', accountNo: '', opening: '' },
     { name: 'BML — Main Account', type: 'BANK', bankName: 'Bank of Maldives', accountNo: '', opening: '' },
   ]);
-  const [loadDemo, setLoadDemo] = useState(true);
+  const [loadDemo, setLoadDemo] = useState(false); // opt-in: clean setup by default
 
   const valid0 = admin.name.trim().length >= 2 && /.+@.+\..+/.test(admin.email) && admin.password.length >= 8 && admin.password === admin.confirm;
 
