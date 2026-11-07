@@ -16,7 +16,7 @@ export const GET = guard(async () => {
     'asset', 'depRun', 'maintenanceLog',
     'recurringTx', 'recurringRun',
     'document', 'budget', 'aiMessage',
-    'selfTestRun', 'counter',
+    'selfTestRun', 'counter', 'exchangeRate',
   ] as const;
   const data: Record<string, unknown[]> = {};
   for (const t of tables) {
@@ -54,7 +54,7 @@ export const POST = guard(async (req: NextRequest, { session }) => {
       'statementLine', 'reconciliation',
       'asset', 'depRun', 'maintenanceLog',
       'recurringTx', 'recurringRun',
-      'document', 'budget', 'aiMessage',
+      'document', 'budget', 'aiMessage', 'exchangeRate',
     ] as const;
     await db.$transaction(async (tx) => {
       // wipe in reverse dependency order

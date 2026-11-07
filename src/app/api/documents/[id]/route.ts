@@ -3,7 +3,7 @@ import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, isSafeInline, mimeFor } from '@/lib/filetypes';
+import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, isSafeInline, checkMagic, mimeFor } from '@/lib/filetypes';
 
 // GET /api/documents/[id]?download=1 — auth-gated file access
 // PATCH — replace (history preserved via replacedById)
@@ -52,8 +52,12 @@ export const PATCH = guard(async (req: NextRequest, { params }) => {
       throw new ApiError(`File type not allowed. Allowed extensions: ${ALLOWED_EXTENSIONS.join(', ')}.`);
     const { randomBytes } = await import('node:crypto');
     const { writeFile } = await import('node:fs/promises');
+    const buf = Buffer.from(await file.arrayBuffer());
+    // content check: the file must match its extension's signature (magic bytes)
+    const magic = checkMagic(file.name, buf);
+    if (!magic.ok) throw new ApiError(magic.error);
     const storageKey = `${randomBytes(12).toString('hex')}-${file.name.replace(/[^\w.-]/g, '_')}`;
-    await writeFile(path.join(STORAGE_DIR, storageKey), Buffer.from(await file.arrayBuffer()));
+    await writeFile(path.join(STORAGE_DIR, storageKey), buf);
     const replacement = await db.document.create({
       data: {
         filename: file.name,

@@ -3,6 +3,7 @@ import { createPostedJournal } from '../accounting/engine';
 import { ASSET_CATEGORY_ACCOUNT } from '@/lib/types';
 import { nextRef } from '../refs';
 import {
+  bankLineFx,
   bankRef,
   finalizeTransaction,
   loadAccounts,
@@ -41,6 +42,9 @@ export async function postAssetPurchase(ctx: PostCtx, p: z.infer<typeof assetPur
   if (onCredit > 0 && !p.supplierId) throw new PostingError('The unpaid part needs a supplier (credit).');
   const bank = paidNow > 0 ? await bankRef(ctx, p.bankAccountId) : null;
   const supplier = onCredit > 0 ? await supplierRef(ctx, p.supplierId!) : null;
+  // currency compatibility first — asset purchases are MVR-denominated: a USD
+  // account cannot pay them directly; reject before the asset record is created
+  const bankFx = bank && paidNow > 0 ? bankLineFx(bank, { currency: 'MVR', fcCents: null, rateBp: null }) : {};
   const ap = oneByCategory(accounts, 'AP', 'Accounts payable');
 
   const asset = await ctx.tx.asset.create({
@@ -64,7 +68,9 @@ export async function postAssetPurchase(ctx: PostCtx, p: z.infer<typeof assetPur
     { accountId: assetAcc.id, debit: p.costCents, assetId: asset.id, memo: `${p.name} (${p.category.toLowerCase()})` },
   ];
   if (bank && paidNow > 0) {
-    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name });
+    // asset purchases are MVR-denominated: a USD account cannot pay them
+    // directly (bankLineFx rejects the mismatch with an actionable message)
+    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...bankFx });
   }
   if (onCredit > 0 && supplier) {
     lines.push({ accountId: ap.id, credit: onCredit, partyType: 'SUPPLIER', partyId: supplier.id, memo: 'On credit' });

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createPostedJournal } from '../accounting/engine';
 import { nextRef } from '../refs';
 import {
+  bankLineFx,
   bankRef,
   consumeStock,
   customerRef,
@@ -212,7 +213,10 @@ export async function postShipmentSettlement(ctx: PostCtx, p: z.infer<typeof shi
 
   const lines: Parameters<typeof createPostedJournal>[1]['lines'] = [];
   if (bank && p.receivedNowCents > 0) {
-    lines.push({ accountId: bank.glAccountId, debit: receivedNow, bankAccountId: bank.id, memo: 'Received now', ...fcMeta, ...fc(p.receivedNowCents) });
+    // the received-now bank line records what the ACCOUNT holds — a USD settlement
+    // received into an MVR account was converted before deposit (line in MVR only)
+    const bankFx = bankLineFx(bank, { currency: fx.currency, fcCents: isUsd ? p.receivedNowCents : null, rateBp: isUsd ? rateBp : null });
+    lines.push({ accountId: bank.glAccountId, debit: receivedNow, bankAccountId: bank.id, memo: 'Received now', ...bankFx });
   }
   if (outstanding > 0) {
     lines.push({ accountId: ar.id, debit: outstanding, partyType: 'CUSTOMER', partyId: sh.agentId, shipmentId: sh.id, memo: `${agent.name} — settlement due`, ...fcMeta, ...fc(outstandingFc) });

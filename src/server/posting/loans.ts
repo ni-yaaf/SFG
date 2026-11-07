@@ -5,6 +5,7 @@ import { currencySchema, fxRateSchema, resolveRate, fxToBaseNum } from '../accou
 import { nextRef } from '../refs';
 import {
   applyLoanPayment,
+  bankLineFx,
   bankRef,
   buildSchedule,
   finalizeTransaction,
@@ -46,6 +47,8 @@ export async function postLoanReceived(ctx: PostCtx, p: z.infer<typeof loanRecei
   const isUsd = fx.currency === 'USD';
   const principal = isUsd ? fxToBaseNum(p.principalCents, fx.rateBp) : p.principalCents; // MVR book
   const fcMeta = isUsd ? { currency: 'USD' as const, fcCents: p.principalCents, fxRateBp: fx.rateBp } : {};
+  // currency compatibility first — before the loan record and installments are created
+  const bankFx = bankLineFx(bank!, { currency: fx.currency, fcCents: isUsd ? p.principalCents : null, rateBp: isUsd ? fx.rateBp : null });
 
   const schedule = buildSchedule(principal, p.interestBp, p.termMonths, p.installmentEvery, start);
   const loan = await ctx.tx.loan.create({
@@ -86,7 +89,9 @@ export async function postLoanReceived(ctx: PostCtx, p: z.infer<typeof loanRecei
     sourceType: 'LOAN_RECEIVED',
     sourceId: loan.id,
     lines: [
-      { accountId: bank!.glAccountId, debit: principal, bankAccountId: bank!.id, memo: 'Loan proceeds', ...fcMeta },
+      // the bank line records what the ACCOUNT holds — a USD loan deposited into
+      // an MVR account was converted before deposit (bank line in MVR only)
+      { accountId: bank!.glAccountId, debit: principal, bankAccountId: bank!.id, memo: 'Loan proceeds', ...bankFx },
       { accountId: loanAcc.id, credit: principal, loanId: loan.id, memo: `${p.shortTerm ? 'Short' : 'Long'}-term loan — ${p.counterparty}`, ...fcMeta },
     ],
     isDemo: ctx.isDemo,
@@ -136,6 +141,8 @@ export async function postLoanIssued(ctx: PostCtx, p: z.infer<typeof loanIssuedS
   const isUsd = fx.currency === 'USD';
   const principal = isUsd ? fxToBaseNum(p.principalCents, fx.rateBp) : p.principalCents; // MVR book
   const fcMeta = isUsd ? { currency: 'USD' as const, fcCents: p.principalCents, fxRateBp: fx.rateBp } : {};
+  // currency compatibility first — before the loan record and installments are created
+  const bankFx = bankLineFx(bank!, { currency: fx.currency, fcCents: isUsd ? p.principalCents : null, rateBp: isUsd ? fx.rateBp : null });
 
   const schedule = buildSchedule(principal, p.interestBp, p.termMonths, p.installmentEvery, start);
   const loan = await ctx.tx.loan.create({
@@ -170,7 +177,9 @@ export async function postLoanIssued(ctx: PostCtx, p: z.infer<typeof loanIssuedS
     sourceId: loan.id,
     lines: [
       { accountId: loansRcv.id, debit: principal, loanId: loan.id, memo: `Loan to ${p.counterparty}`, ...fcMeta },
-      { accountId: bank!.glAccountId, credit: principal, bankAccountId: bank!.id, memo: 'Loan disbursed', ...fcMeta },
+      // the bank line records what the ACCOUNT holds — a USD loan paid out from an
+      // MVR account was converted before withdrawal (bank line in MVR only)
+      { accountId: bank!.glAccountId, credit: principal, bankAccountId: bank!.id, memo: 'Loan disbursed', ...bankFx },
     ],
     isDemo: ctx.isDemo,
   });
@@ -258,14 +267,17 @@ export async function postLoanRepayment(ctx: PostCtx, p: z.infer<typeof loanRepa
 
   const fxAcc = mustAccount(accounts, '4210', 'Realized FX gain/(loss)');
   const lines: Parameters<typeof createPostedJournal>[1]['lines'] = [];
+  // the bank leg records what the ACCOUNT holds — a USD repayment made from an
+  // MVR account was converted before payment (bank line in MVR only)
+  const bankFx = bankLineFx(bank!, { currency: fx.currency, fcCents: isUsd ? p.principalCents + p.interestCents : null, rateBp: isUsd ? fx.rateBp : null });
   if (isPayable) {
     if (principalBook > 0) lines.push({ accountId: loanAccountId, debit: principalBook, loanId: p.loanId, memo: 'Principal repayment', ...(isUsd ? { currency: 'USD', fcCents: p.principalCents, fxRateBp: bookingRate } : {}) });
     if (interestBook > 0) lines.push({ accountId: interestExp.id, debit: interestBook, memo: 'Interest', ...fcMeta });
-    lines.push({ accountId: bank!.glAccountId, credit: cashBook, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...fcMeta });
+    lines.push({ accountId: bank!.glAccountId, credit: cashBook, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...bankFx });
     if (fxDelta > 0) lines.push({ accountId: fxAcc.id, credit: fxDelta, memo: 'Realized FX gain — USD loan repaid below booking rate' });
     if (fxDelta < 0) lines.push({ accountId: fxAcc.id, debit: -fxDelta, memo: 'Realized FX loss — USD loan repaid above booking rate' });
   } else {
-    lines.push({ accountId: bank!.glAccountId, debit: cashBook, bankAccountId: bank!.id, memo: 'Received in ' + bank!.name, ...fcMeta });
+    lines.push({ accountId: bank!.glAccountId, debit: cashBook, bankAccountId: bank!.id, memo: 'Received in ' + bank!.name, ...bankFx });
     if (principalBook > 0) lines.push({ accountId: loanAccountId, credit: principalBook, loanId: p.loanId, memo: 'Principal received back', ...(isUsd ? { currency: 'USD', fcCents: p.principalCents, fxRateBp: bookingRate } : {}) });
     if (interestBook > 0) lines.push({ accountId: otherIncome.id, credit: interestBook, memo: 'Interest income', ...fcMeta });
     if (fxDelta > 0) lines.push({ accountId: fxAcc.id, credit: fxDelta, memo: 'Realized FX gain — USD loan collected above booking rate' });

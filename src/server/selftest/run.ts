@@ -11,7 +11,7 @@ import { postAssetPurchase, runDepreciation } from '@/server/posting/assets';
 import { advanceNext } from '@/server/posting/recurring';
 import { createDraftTransaction, stockState, type PostCtx } from '@/server/posting/core';
 import { rateOn, resolveRate } from '@/server/accounting/fx';
-import { revalueBankAccountTx } from '@/server/accounting/fxops';
+import { revalueBankAccountTx, revalueArApTx, usdAccountPosition } from '@/server/accounting/fxops';
 import { ensureSystemAccounts } from '@/server/accounting/coa';
 import { getTrialBalance, getAccountBalances, getARByCustomer, getAPBySupplier, getBankBook, getInventoryValuation } from '@/server/reports/ledger';
 import { getIncomeStatement, getBalanceSheet } from '@/server/reports/statements';
@@ -754,6 +754,158 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           const refit = is.expenses.find((e) => e.code === '5070')?.amount ?? 0;
           assert(refit === 25_000_000_00, 'the MVR 25M refit must appear in the P&L exactly');
           return `MVR 30,000,000.00 contribution and MVR 25,000,000.00 refit posted and stored exactly (64-bit); TB and A = L + E hold; P&L shows the refit.`;
+        });
+
+        // ================= 24. bank-account currency compatibility =================
+        await run('Bank-account currency compatibility', async () => {
+          // (a) USD payment received into an MVR account = converted before deposit:
+          //     the bank line must be plain MVR — it may never claim USD holdings —
+          //     while the realized FX still posts to 4210.
+          await servicePost(ctx, 'FISH_SALE', {
+            date: new Date('2026-04-05'), customerId: custExport.id, channel: 'WHOLESALE',
+            currency: 'USD', // 15.42 on 2026-04-05
+            lines: [{ speciesId: spB.id, weightG: KG(10), unitPriceCents: USD(100) }], // USD 1,000
+            receivedCents: 0, divisionId: division.id,
+          });
+          const fxBefore = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          const usdBefore = await usdAccountPosition(tx, testUsdBank.id);
+          const pay = await servicePost(ctx, 'CUSTOMER_PAYMENT', {
+            date: new Date('2026-05-10'), customerId: custExport.id, amountCents: USD(1000),
+            currency: 'USD', bankAccountId: testBank.id, reference: 'paid in rufiyaa after conversion',
+          });
+          const p = pay as unknown as { fxDeltaCents: number };
+          // booked AR USD 1,000 @15.42 = 15,420; cash @15.60 = 15,600 → gain 180
+          assert(p.fxDeltaCents === MVR(180), `FX delta ${p.fxDeltaCents}, expected 18000`);
+          const fxAfter = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          assert(fxAfter - fxBefore === MVR(180), `4210 delta ${fxAfter - fxBefore}, expected 18000`);
+          // the MVR bank's line must carry NO foreign-currency dimension
+          const payTx = await tx.transaction.findUniqueOrThrow({ where: { id: (pay as unknown as { transactionId: string }).transactionId } });
+          const payJe = await tx.journalEntry.findUniqueOrThrow({ where: { id: payTx.journalEntryId! }, include: { lines: true } });
+          const mvrBankLines = payJe.lines.filter((l) => l.bankAccountId === testBank.id);
+          assert(mvrBankLines.length > 0, 'the MVR bank line is missing');
+          for (const l of mvrBankLines) {
+            assert(l.currency === 'MVR', `MVR account line must stay MVR, got ${l.currency}`);
+            assert(l.fcCents == null, 'an MVR account must never claim USD holdings (fcCents must be null)');
+            assert(l.fxRateBp == null, 'no rate may sit on a plain MVR bank line');
+          }
+          // the USD account was not touched by this payment
+          const usdAfter = await usdAccountPosition(tx, testUsdBank.id);
+          assert(usdAfter.fcCents === usdBefore.fcCents && usdAfter.bookCents === usdBefore.bookCents, 'a converted payment must not move the USD account');
+          // (b) an MVR entry into a USD account is rejected with an actionable message
+          let rejected1 = '';
+          try {
+            await servicePost(ctx, 'CUSTOMER_PAYMENT', { date: new Date('2026-05-11'), customerId: custExport.id, amountCents: MVR(500), currency: 'MVR', bankAccountId: testUsdBank.id, reference: 'must be rejected' });
+          } catch (e) {
+            rejected1 = e instanceof Error ? e.message : String(e);
+          }
+          assert(rejected1.includes('USD'), `MVR payment into a USD account must be rejected (got: ${rejected1.slice(0, 80)})`);
+          let rejected2 = '';
+          try {
+            await servicePost(ctx, 'EXPENSE', { date: new Date('2026-05-11'), amountCents: MVR(50), expenseAccountId: '5010', bankAccountId: testUsdBank.id, description: 'must be rejected' });
+          } catch (e) {
+            rejected2 = e instanceof Error ? e.message : String(e);
+          }
+          assert(rejected2.includes('USD'), `MVR expense from a USD account must be rejected (got: ${rejected2.slice(0, 80)})`);
+          const tb = await getTrialBalance({}, tx);
+          assert(tb.balanced, 'TB out of balance after currency enforcement');
+          return `USD 1,000 booked @15.42, settled @15.60 into an MVR account: realized gain MVR 180.00; the MVR bank line stayed MVR (no fc claimed); MVR entries into the USD account are rejected with guidance; USD account untouched.`;
+        });
+
+        // ================= 25. cross-currency transfer = explicit exchange =================
+        await run('Cross-currency transfer posts a proper exchange', async () => {
+          // state: testUsdBank holds USD 6,000 book 92,700 (avg 15.45) + pending reval 300 (test 21)
+          // sell USD 2,000 into the MVR bank at an explicit 15.50:
+          const fx4210Before = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          const t1 = await servicePost(ctx, 'TRANSFER', {
+            date: new Date('2026-06-15'), fromBankAccountId: testUsdBank.id, toBankAccountId: testBank.id,
+            amountCents: USD(2000), fxRateBp: 155000, description: 'sell dollars',
+          });
+          void t1;
+          const usd = await usdAccountPosition(tx, testUsdBank.id);
+          // pending revaluation was reversed first (raw basis), avg book rate 15.45:
+          // released 2,000 × 15.45 = 30,900; received 2,000 × 15.50 = 31,000 → gain 100
+          assert(usd.fcCents === USD(6000) - USD(2000), `USD account fc after sale ${usd.fcCents}`);
+          assert(usd.bookCents === MVR(92700) - MVR(30900), `USD account book after sale ${usd.bookCents}`);
+          const fx4210After = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          assert(fx4210After - fx4210Before === MVR(100), `4210 delta ${fx4210After - fx4210Before}, expected 10000`);
+          const u4211 = (await getAccountBalances({}, tx))['4211']?.balance ?? 0;
+          assert(u4211 === 0, `the pending bank revaluation must be reversed by the exchange (4211 = ${u4211})`);
+          // buy USD back: MVR 7,750 → USD 500 at the same rate
+          const t2 = await servicePost(ctx, 'TRANSFER', {
+            date: new Date('2026-06-16'), fromBankAccountId: testBank.id, toBankAccountId: testUsdBank.id,
+            amountCents: MVR(7750), fxRateBp: 155000, description: 'buy dollars',
+          });
+          void t2;
+          const usd2 = await usdAccountPosition(tx, testUsdBank.id);
+          assert(usd2.fcCents === USD(4000) + USD(500), `USD account fc after buy ${usd2.fcCents}`);
+          assert(usd2.bookCents === MVR(61800) + MVR(7750), `USD account book after buy ${usd2.bookCents}`);
+          // insufficient USD funds is rejected
+          let rejected = '';
+          try {
+            await servicePost(ctx, 'TRANSFER', {
+              date: new Date('2026-06-17'), fromBankAccountId: testUsdBank.id, toBankAccountId: testBank.id,
+              amountCents: USD(99999), description: 'must be rejected',
+            });
+          } catch (e) {
+            rejected = e instanceof Error ? e.message : String(e);
+          }
+          assert(rejected.includes('Insufficient'), `overdraft exchange must be rejected (got: ${rejected.slice(0, 80)})`);
+          const tb = await getTrialBalance({}, tx);
+          assert(tb.balanced, 'TB out of balance after exchanges');
+          const bs = await getBalanceSheet(new Date(), tx);
+          assert(bs.check === 0, 'A = L + E broken by exchanges');
+          return `Sold USD 2,000 @15.50 from an account booked at avg 15.45 → realized gain MVR 100.00; bought USD 500 for MVR 7,750.00; the exchange reversed the pending bank revaluation first; overdrafts rejected.`;
+        });
+
+        // ================= 26. AR / AP unrealized FX revaluation =================
+        await run('Unrealized FX revaluation of USD AR/AP', async () => {
+          // open a USD credit sale (USD 2,000 @15.42 → AR 30,840) and a USD credit payable (USD 1,000 @15.42 → AP 15,420)
+          await servicePost(ctx, 'FISH_SALE', {
+            date: new Date('2026-04-06'), customerId: custLocal.id, channel: 'LOCAL',
+            currency: 'USD',
+            lines: [{ speciesId: spB.id, weightG: KG(20), unitPriceCents: USD(100) }],
+            receivedCents: 0, divisionId: division.id,
+          });
+          await servicePost(ctx, 'EXPENSE', {
+            date: new Date('2026-04-07'), amountCents: USD(1000), currency: 'USD',
+            expenseAccountId: '5010', supplierId: supplier.id, description: 'Test imported gear (USD, credit)',
+          });
+          const r1 = await revalueArApTx(tx, 'self-test');
+          // current rate 15.50: AR 2,000 × 15.50 = 31,000 vs book 30,840 → gain 160
+          // AP: book 15,420 vs 15,500 → payable grows 80 → loss 80
+          assert(r1.ar.deltaCents === MVR(160), `AR reval delta ${r1.ar.deltaCents}, expected 16000`);
+          assert(r1.ap.deltaCents === -MVR(80), `AP reval delta ${r1.ap.deltaCents}, expected -8000`);
+          const u4211 = (await getAccountBalances({}, tx))['4211']?.balance ?? 0;
+          assert(u4211 === MVR(160) - MVR(80), `4211 after reval ${u4211}, expected 8000`);
+          // per-party subledgers include the revaluation
+          const arLocal = (await getARByCustomer(tx)).find((a) => a.id === custLocal.id)?.balanceCents ?? 0;
+          assert(arLocal === MVR(31000), `custLocal AR must show the revalued 31,000 (got ${arLocal})`);
+          const apSup = (await getAPBySupplier(tx)).find((a) => a.id === supplier.id)?.balanceCents ?? 0;
+          // the revalued USD payable (15,500) + the MVR 250 credit residue scenario 5 left on this supplier
+          assert(apSup === MVR(15500) + MVR(250), `supplier AP must show the revalued 15,500 + the scenario-5 MVR 250 residue (got ${apSup})`);
+          // settling the receivable withdraws the AR revaluation first — no double count
+          const fx4210Before = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          await servicePost(ctx, 'CUSTOMER_PAYMENT', {
+            date: new Date('2026-06-20'), customerId: custLocal.id, amountCents: USD(2000),
+            currency: 'USD', bankAccountId: testUsdBank.id, reference: 'settle after reval',
+          });
+          const fx4210After = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          assert(fx4210After - fx4210Before === MVR(160), `realized FX at settlement ${fx4210After - fx4210Before}, expected 16000 (the full gain, once)`);
+          const arLocalAfter = (await getARByCustomer(tx)).find((a) => a.id === custLocal.id)?.balanceCents ?? 0;
+          assert(arLocalAfter === 0, `custLocal must be fully settled (AR ${arLocalAfter})`);
+          const u4211After = (await getAccountBalances({}, tx))['4211']?.balance ?? 0;
+          assert(u4211After === -MVR(80), `4211 after settlement must hold only the pending AP loss (got ${u4211After})`);
+          // refresh: reverse-previous, never stacks
+          const r2 = await revalueArApTx(tx, 'self-test');
+          assert(r2.ar.journalRef === null, 'AR has nothing open — no new AR reval expected');
+          assert(r2.ap.deltaCents === -MVR(80), `AP refresh delta ${r2.ap.deltaCents}, expected -8000 again (no stacking)`);
+          const u4211Final = (await getAccountBalances({}, tx))['4211']?.balance ?? 0;
+          assert(u4211Final === -MVR(80), `4211 after refresh ${u4211Final}, expected -8000`);
+          const tb = await getTrialBalance({}, tx);
+          assert(tb.balanced, 'TB out of balance after AR/AP revaluation');
+          const bs = await getBalanceSheet(new Date(), tx);
+          assert(bs.check === 0, 'A = L + E broken by AR/AP revaluation');
+          return `Open USD AR/AP revalued to 15.50: AR +MVR 160.00 gain, AP −MVR 80.00 loss (4211); per-party subledgers revalued; settlement withdrew the AR reval and realized the full MVR 160.00 exactly once (4210); refresh never stacks.`;
         });
 
         // final global integrity: trial balance & balance sheet after everything

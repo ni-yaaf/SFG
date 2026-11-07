@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { n } from '@/lib/bigmoney';
 import { createPostedJournal } from '../accounting/engine';
-import { currencySchema, fxRateSchema, resolveRate, fxToBaseNum, fxToBase } from '../accounting/fx';
+import { currencySchema, fxRateSchema, resolveRate, fxToBaseNum } from '../accounting/fx';
 import { nextRef } from '../refs';
 import {
+  bankLineFx,
   bankRef,
   consumeStock,
   customerRef,
@@ -15,6 +16,7 @@ import {
   type PostCtx,
   PostingError,
 } from './core';
+import { reversePendingArApRevaluation } from '../accounting/fxops';
 
 // SFG — fish sales & customer payments.
 // A fish sale posts ONE compound entry:
@@ -106,6 +108,8 @@ export async function postFishSale(ctx: PostCtx, p: z.infer<typeof fishSaleSchem
   const onCreditFc = totalFc - p.receivedCents;
   if (p.receivedCents > 0 && !p.bankAccountId) throw new PostingError('Money received now needs a cash/bank account.');
   const bank = p.receivedCents > 0 ? await bankRef(ctx, p.bankAccountId) : null;
+  // currency compatibility first — before the sale record, lines and stock are created
+  const bankFx = bank && p.receivedCents > 0 ? bankLineFx(bank, { currency, fcCents: isUsd ? p.receivedCents : null, rateBp: isUsd ? rateBp : null }) : {};
   const fcMeta = isUsd ? { currency: 'USD' as const, fxRateBp: rateBp } : {};
   const fc = (x: number) => (isUsd ? { fcCents: x } : {});
 
@@ -208,7 +212,9 @@ export async function postFishSale(ctx: PostCtx, p: z.infer<typeof fishSaleSchem
   // journal
   const lines: Parameters<typeof createPostedJournal>[1]['lines'] = [];
   if (bank && received > 0) {
-    lines.push({ accountId: bank!.glAccountId, debit: received, bankAccountId: bank!.id, memo: 'Received now', ...fcMeta, ...fc(p.receivedCents) });
+    // the received-now bank line records what the ACCOUNT holds (fc only on a USD account);
+    // a USD sale paid into an MVR account is a conversion before deposit — booked in MVR
+    lines.push({ accountId: bank!.glAccountId, debit: received, bankAccountId: bank!.id, memo: 'Received now', ...bankFx });
   }
   if (onCredit > 0) {
     lines.push({ accountId: ar.id, debit: onCredit, partyType: 'CUSTOMER', partyId: p.customerId, saleId: sale.id, invoiceId: invoiceId ?? undefined, memo: customer.name, ...fcMeta, ...fc(onCreditFc) });
@@ -310,13 +316,15 @@ export async function postCustomerPayment(
   const fcMeta = isUsd ? { currency: 'USD' as const, fcCents: p.amountCents, fxRateBp: rateBp } : {};
 
   const isAgent = customer.type === 'AGENT';
+  // currency compatibility first — before ANY state is created, so a rejected
+  // entry (e.g. an MVR amount into a USD account) leaves nothing behind
+  const bankFx = bankLineFx(bank!, { currency, fcCents: isUsd ? p.amountCents : null, rateBp: isUsd ? rateBp : null });
   let allocResult: { allocations: { saleId: string; amountCents: number }[]; unallocatedCents: number; fxDeltaCents: number } = {
     allocations: [],
     unallocatedCents: 0,
     fxDeltaCents: 0,
   };
   let agentFx = 0;
-
   if (isAgent) {
     if (!p.shipmentId) throw new PostingError('For agents, select the shipment this payment settles.');
     const sh = await ctx.tx.shipment.findUnique({ where: { id: p.shipmentId } });
@@ -336,6 +344,10 @@ export async function postCustomerPayment(
       throw new PostingError(`Payment exceeds the outstanding settlement (MVR ${(outstanding / 100).toFixed(2)}).`);
     }
   }
+
+  // settling USD receivables restores the raw booking-rate basis: withdraw
+  // any pending AR revaluation first so realized FX is never double counted
+  await reversePendingArApRevaluation(ctx.tx, p.date, 'AR');
 
   // create the Transaction first so allocations can link to it; the journal
   // entry is attached immediately after (same db transaction — atomic).
@@ -360,14 +372,22 @@ export async function postCustomerPayment(
   if (isAgent && p.shipmentId) {
     const sh = (await ctx.tx.shipment.findUnique({ where: { id: p.shipmentId } }))!;
     let release: number;
+    let agentFcIncrement = 0; // USD outstanding reduced by this payment
     if (currency === 'USD') {
       const settleRate = sh.fxRateBp!;
       const cashPart = fxToBaseNum(p.amountCents, fx.rateBp);
       const bookRelease = fxToBaseNum(p.amountCents, settleRate);
       agentFx = cashPart - bookRelease;
       release = bookRelease;
+      agentFcIncrement = p.amountCents;
     } else {
       release = baseAmount;
+      if (sh.currency === 'USD' && sh.fxRateBp) {
+        // an MVR payment settles USD-denominated agent AR by conversion: reduce
+        // the USD outstanding by the MVR amount at the shipment's settlement rate
+        const fcOpen = n(sh.fcNetCents) - n(sh.fcReceivedCents);
+        agentFcIncrement = Math.min(Math.round((baseAmount * 10000) / sh.fxRateBp), Math.max(fcOpen, 0));
+      }
     }
     arCredit = release;
     await ctx.tx.shipmentPayment.create({
@@ -387,7 +407,7 @@ export async function postCustomerPayment(
       data: {
         receivedCents: { increment: arCredit },
         outstandingCents: { decrement: arCredit },
-        ...(isUsd ? { fcReceivedCents: { increment: p.amountCents } } : {}),
+        ...(agentFcIncrement > 0 ? { fcReceivedCents: { increment: agentFcIncrement } } : {}),
       },
     });
   } else {
@@ -404,7 +424,7 @@ export async function postCustomerPayment(
 
   const fxDelta = isAgent ? agentFx : allocResult.fxDeltaCents;
   const lines: Parameters<typeof createPostedJournal>[1]['lines'] = [
-    { accountId: bank!.glAccountId, debit: baseAmount, bankAccountId: bank!.id, memo: 'Received in ' + bank!.name, ...fcMeta },
+    { accountId: bank!.glAccountId, debit: baseAmount, bankAccountId: bank!.id, memo: 'Received in ' + bank!.name, ...bankFx },
     {
       accountId: ar.id,
       credit: arCredit,

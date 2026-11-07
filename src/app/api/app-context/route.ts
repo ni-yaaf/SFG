@@ -22,7 +22,7 @@ export const GET = guard(async (_req, { session }) => {
     settings,
     divisions,
     accounts: accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type, category: a.category })),
-    bankAccounts: bankAccounts.map((b) => ({ id: b.id, name: b.name, type: b.type, bankName: b.bankName, accountNo: b.accountNo })),
+    bankAccounts: bankAccounts.map((b) => ({ id: b.id, name: b.name, type: b.type, bankName: b.bankName, accountNo: b.accountNo, currency: b.currency })),
     species,
     customers,
     suppliers,

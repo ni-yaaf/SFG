@@ -79,6 +79,55 @@ export async function bankRef(ctx: PostCtx, bankAccountId?: string | null, requi
   return { id: ba.id, name: ba.name, glAccountId: ba.accountId, currency: ba.currency };
 }
 
+// ---------- bank-account currency compatibility ----------
+// A bank journal line records what the ACCOUNT actually holds, in the
+// account's own currency. This is enforced for EVERY posting that touches a
+// bank/cash account:
+//  - entry currency == account currency → NATIVE. When both are USD the line
+//    carries the original USD amount (fcCents) + rate, so the account's USD
+//    holding is tracked, revaluable (4211) and exchangeable.
+//  - USD entry into an MVR account → CONVERTED BEFORE DEPOSIT: the counter-
+//    party or bank converted the money; SFG received MVR and never held USD.
+//    The bank line is booked in MVR only — it must NOT claim USD holdings.
+//    The conversion evidence (USD amount + rate) lives on the Transaction and
+//    in the entry memo; realized FX vs an earlier USD booking (AR/AP/loan)
+//    still posts to 4210.
+//  - MVR entry into a USD account → REJECTED. A USD account holds USD; an MVR
+//    amount flowing through it is always a conversion whose USD leg is
+//    unknown here. Enter the amount in USD instead (the app converts at the
+//    chosen rate), or exchange between accounts with a Transfer + rate.
+export interface BankFxSpec {
+  currency?: 'USD';
+  fcCents?: number;
+  fxRateBp?: number;
+}
+
+export function bankLineFx(
+  bank: Pick<BankRef, 'name' | 'currency'>,
+  entry: { currency: 'MVR' | 'USD'; fcCents: number | null; rateBp: number | null }
+): BankFxSpec {
+  if (entry.currency === 'USD') {
+    if (bank.currency === 'USD') {
+      if (entry.fcCents == null || !entry.rateBp) {
+        throw new PostingError('A USD entry needs its USD amount and the exchange rate used.');
+      }
+      return { currency: 'USD', fcCents: entry.fcCents, fxRateBp: entry.rateBp };
+    }
+    if (bank.currency && bank.currency !== 'MVR') {
+      throw new PostingError(`“${bank.name}” is a ${bank.currency} account — only MVR and USD accounts are supported.`);
+    }
+    // converted before deposit — the MVR account never held USD
+    return {};
+  }
+  // MVR entry
+  if (bank.currency === 'USD') {
+    throw new PostingError(
+      `“${bank.name}” holds US dollars: enter this amount in USD (the app converts it to MVR at the selected rate), or choose an MVR account. To exchange between accounts use a Transfer with a rate.`
+    );
+  }
+  return {};
+}
+
 // ---------- parties ----------
 export async function customerRef(ctx: PostCtx, id: string) {
   const c = await ctx.tx.customer.findUnique({ where: { id } });

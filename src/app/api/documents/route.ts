@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, mimeFor } from '@/lib/filetypes';
+import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, checkMagic, mimeFor } from '@/lib/filetypes';
 
 // Documents live outside the app tree under db/storage and are served only
 // through the authenticated /api/documents/[id] endpoint.
@@ -34,6 +34,9 @@ export const POST = guard(async (req: NextRequest) => {
   const divisionId = String(form.get('divisionId') ?? '') || null;
   const description = String(form.get('description') ?? '');
   const buf = Buffer.from(await file.arrayBuffer());
+  // content check: the file must match its extension's signature (magic bytes)
+  const magic = checkMagic(file.name, buf);
+  if (!magic.ok) throw new ApiError(magic.error);
   const id = randomBytes(12).toString('hex');
   const storageKey = `${id}-${file.name.replace(/[^\w.-]/g, '_')}`;
   await mkdir(STORAGE_DIR, { recursive: true });

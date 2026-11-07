@@ -4,6 +4,7 @@ import { nextRef } from '../refs';
 import { currencySchema, fxRateSchema, resolveRate, fxToBaseNum } from '../accounting/fx';
 import {
   addStock,
+  bankLineFx,
   bankRef,
   finalizeTransaction,
   loadAccounts,
@@ -77,6 +78,8 @@ export async function postFishPurchase(ctx: PostCtx, p: z.infer<typeof fishPurch
   const onCredit = total - paidNow;
   if (p.paidNowCents > 0 && !p.bankAccountId) throw new PostingError('Cash paid now needs a cash/bank account.');
   const bank = p.paidNowCents > 0 ? await bankRef(ctx, p.bankAccountId) : null;
+  // currency compatibility first — before stock moves or the JE are created
+  const bankFx = bank && p.paidNowCents > 0 ? bankLineFx(bank, { currency, fcCents: currency === 'USD' ? p.paidNowCents : null, rateBp: currency === 'USD' ? rateBp : null }) : {};
 
   // stock in (linked to the transaction for reversal support) at MVR book cost
   const moveIds: string[] = [];
@@ -98,7 +101,8 @@ export async function postFishPurchase(ctx: PostCtx, p: z.infer<typeof fishPurch
     { accountId: inventory.id, debit: total, memo: `Fish purchased from ${supplier.name}`, ...(currency === 'USD' ? { currency, fcCents: totalFc, fxRateBp: fx.rateBp } : {}) },
   ];
   if (bank && p.paidNowCents > 0) {
-    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...(currency === 'USD' ? { currency, fcCents: p.paidNowCents, fxRateBp: fx.rateBp } : {}) });
+    // the paid-now bank line records what the ACCOUNT holds — fc only on a USD account
+    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...bankFx });
   }
   if (onCredit > 0) {
     lines.push({ accountId: ap.id, credit: onCredit, partyType: 'SUPPLIER', partyId: p.supplierId, memo: 'On credit', ...(currency === 'USD' ? { currency, fcCents: totalFc - p.paidNowCents, fxRateBp: fx.rateBp } : {}) });

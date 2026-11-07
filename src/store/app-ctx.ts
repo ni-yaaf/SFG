@@ -24,7 +24,7 @@ export interface AppContext {
   } | null;
   divisions: { id: string; code: string; name: string; status: string; allocation: number; isDefault: boolean }[];
   accounts: { id: string; code: string; name: string; type: string; category: string }[];
-  bankAccounts: { id: string; name: string; type: string; bankName: string; accountNo: string }[];
+  bankAccounts: { id: string; name: string; type: string; bankName: string; accountNo: string; currency: string }[];
   species: { id: string; name: string; localName: string }[];
   customers: { id: string; code: string; name: string; type: string; phone: string }[];
   suppliers: { id: string; code: string; name: string; phone: string }[];

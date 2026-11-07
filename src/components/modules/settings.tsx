@@ -155,7 +155,7 @@ export function SettingsModule() {
 
           <TabsContent value="fx" className="pt-3 space-y-3">
             <p className="text-xs text-muted-foreground">
-              The books are kept in MVR. USD entries convert at the latest rate on or before their date — add a new rate whenever the market moves. Realized FX differences post to 4210 automatically when USD receivables/payables are settled; USD bank accounts can be revalued to the latest rate (4211) from Reports → FX position.
+              The books are kept in MVR. USD entries convert at the latest rate on or before their date — add a new rate whenever the market moves. Realized FX differences post to 4210 automatically when USD receivables/payables are settled; USD bank accounts (Reports → FX position) and open USD receivables/payables can be revalued to the latest rate (4211) — a later settlement withdraws its own revaluation first, so nothing is counted twice.
             </p>
             <div className="grid gap-2 sm:grid-cols-3">
               <div>
@@ -348,7 +348,7 @@ export function SettingsModule() {
 
           <TabsContent value="selftest" className="pt-3 space-y-3">
             <p className="text-xs text-muted-foreground">
-              23 scenarios covering the PRD §26 requirements plus the 2026 audit additions — debits equal credits, trial balance, A = L + E, revenue &amp; expense recognition, loans, interest, partial payments, agent settlements, weighted-average inventory, depreciation, reconciliation maths, division allocation, recurring generation, reversals, duplicate detection, USD sales &amp; payments, realized FX gain and loss, USD bank revaluation, exchange-rate lookup, and 64-bit money beyond MVR 21.47&nbsp;million. All fixtures are fictional and rolled back — nothing touches real data.
+              26 scenarios covering the PRD §26 requirements plus the 2026 audit additions — debits equal credits, trial balance, A = L + E, revenue &amp; expense recognition, loans, interest, partial payments, agent settlements, weighted-average inventory, depreciation, reconciliation maths, division allocation, recurring generation, reversals, duplicate detection, USD sales &amp; payments, realized FX gain and loss, USD bank revaluation, exchange-rate lookup, 64-bit money beyond MVR 21.47&nbsp;million, bank-account currency compatibility, cross-currency transfers as explicit exchanges, and AR/AP revaluation with the settlement interplay. All fixtures are fictional and rolled back — nothing touches real data.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button

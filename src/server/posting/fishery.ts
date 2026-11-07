@@ -3,6 +3,7 @@ import { createPostedJournal } from '../accounting/engine';
 import { nextRef } from '../refs';
 import {
   addStock,
+  bankLineFx,
   bankRef,
   finalizeTransaction,
   loadAccounts,
@@ -62,6 +63,9 @@ export async function postFishingTrip(ctx: PostCtx, p: z.infer<typeof fishingTri
   if (onCredit > 0 && !p.supplierId) throw new PostingError('The unpaid part of the trip cost needs a supplier (credit).');
   const bank = paidNow > 0 ? await bankRef(ctx, p.bankAccountId) : null;
   const supplier = onCredit > 0 ? await supplierRef(ctx, p.supplierId!) : null;
+  // currency compatibility first — trip costs are MVR-denominated: a USD account
+  // cannot pay them directly; reject before any trip/stock records are created
+  const bankFx = bank && paidNow > 0 ? bankLineFx(bank, { currency: 'MVR', fcCents: null, rateBp: null }) : {};
 
   const tripNo = await nextRef(ctx.tx, 'TRIP', p.startDate);
   let costPerKg = 0;
@@ -137,7 +141,9 @@ export async function postFishingTrip(ctx: PostCtx, p: z.infer<typeof fishingTri
       { accountId: inventory.id, debit: totalCost, memo: `Catch capitalised — ${p.vessel}` },
     ];
     if (bank && paidNow > 0) {
-      lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Trip costs paid' });
+      // trip costs are MVR-denominated: a USD account cannot pay them directly
+      // (bankLineFx rejects the mismatch with an actionable message)
+      lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Trip costs paid', ...bankFx });
     }
     if (onCredit > 0 && supplier) {
       lines.push({ accountId: ap.id, credit: onCredit, partyType: 'SUPPLIER', partyId: supplier.id, memo: 'Trip costs on credit' });
@@ -181,7 +187,8 @@ export async function postFishingTrip(ctx: PostCtx, p: z.infer<typeof fishingTri
   if (p.fuelCents > 0) lines.push({ accountId: fuel.id, debit: p.fuelCents, memo: `Fuel — ${p.vessel}` });
   if (p.otherCents > 0) lines.push({ accountId: supplies.id, debit: p.otherCents, memo: `Supplies — ${p.vessel}` });
   if (bank && paidNow > 0) {
-    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Trip costs paid' });
+    // trip costs are MVR-denominated: a USD account cannot pay them directly
+    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Trip costs paid', ...bankFx });
   }
   if (onCredit > 0 && supplier) {
     lines.push({ accountId: ap.id, credit: onCredit, partyType: 'SUPPLIER', partyId: supplier.id, memo: 'Trip costs on credit' });

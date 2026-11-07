@@ -1087,6 +1087,22 @@ export function LoanRepaymentForm({ onDone, loanId, direction, loanNo }: EntryFo
 }
 
 // ================= BANK OPS =================
+// A bank op between accounts of DIFFERENT currencies is an explicit currency
+// exchange: a rate field appears (blank = latest saved rate) and the FX
+// difference posts to 4210. amountCents is always in the FROM account's currency.
+function ExchangeRateField({ rate, onRate, fromCur, toCur }: { rate: string; onRate: (v: string) => void; fromCur: string; toCur: string }) {
+  const { data } = useApi<{ rates: { id: string; date: string; rateBp: number }[] }>('/api/fx?view=rates');
+  const latest = data?.rates?.[0];
+  return (
+    <div>
+      <FieldLabel hint={`This is a currency exchange (${fromCur} → ${toCur}). The amount is in ${fromCur}; the rate converts it to ${toCur}. Leave the rate blank to use the latest saved rate.`}>
+        Exchange rate (MVR per 1 USD)
+      </FieldLabel>
+      <Input value={rate} onChange={(e) => onRate(e.target.value)} placeholder={latest ? (latest.rateBp / 10000).toFixed(4) : 'e.g. 15.42'} inputMode="decimal" />
+    </div>
+  );
+}
+
 export function DepositForm({ onDone }: EntryFormProps) {
   const ctx = useAppCtx((s) => s.ctx);
   const { busy, submit } = useEntrySubmit('BANK_DEPOSIT');
@@ -1094,10 +1110,15 @@ export function DepositForm({ onDone }: EntryFormProps) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
-  const payload = () => ({ date: new Date(date), fromBankAccountId: from, toBankAccountId: to, amountCents: centsOf(amount) ?? 0 });
-  const valid = !!from && !!to && from !== to && (centsOf(amount) ?? 0) > 0;
-  const cash = (ctx?.bankAccounts ?? []).filter((b) => b.type === 'CASH');
-  const banks = (ctx?.bankAccounts ?? []).filter((b) => b.type === 'BANK');
+  const [rate, setRate] = useState('');
+  const accounts = ctx?.bankAccounts ?? [];
+  const fromAcc = accounts.find((b) => b.id === from);
+  const toAcc = accounts.find((b) => b.id === to);
+  const cross = !!fromAcc && !!toAcc && fromAcc.currency !== toAcc.currency;
+  const payload = () => ({ date: new Date(date), fromBankAccountId: from, toBankAccountId: to, amountCents: centsOf(amount) ?? 0, fxRateBp: cross ? rateBpOf(rate) : undefined });
+  const valid = !!from && !!to && from !== to && (centsOf(amount) ?? 0) > 0 && (!cross || rateBpOf(rate) !== undefined || !rate.trim());
+  const cash = accounts.filter((b) => b.type === 'CASH');
+  const banks = accounts.filter((b) => b.type === 'BANK');
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-3">
@@ -1115,10 +1136,11 @@ export function DepositForm({ onDone }: EntryFormProps) {
         </div>
       </div>
       <div>
-        <FieldLabel>Amount</FieldLabel>
+        <FieldLabel hint={cross ? `Amount in ${fromAcc?.currency} — the money leaving the cash account.` : undefined}>Amount</FieldLabel>
         <MoneyInput value={amount} onChange={setAmount} />
       </div>
-      <ReviewRow items={[{ label: 'Entry', value: `dr Bank / cr Cash — money moves to the bank` }]} />
+      {cross ? <ExchangeRateField rate={rate} onRate={setRate} fromCur={fromAcc?.currency ?? ''} toCur={toAcc?.currency ?? ''} /> : null}
+      <ReviewRow items={[{ label: 'Entry', value: cross ? `currency exchange — USD sold/bought at the chosen rate, FX difference to 4210` : `dr Bank / cr Cash — money moves to the bank` }]} />
       <Actions busy={busy} onDone={onDone} onDraft={() => valid && submit(payload(), true, onDone)} onPost={() => valid && submit(payload(), false, onDone)} />
     </div>
   );
@@ -1131,10 +1153,15 @@ export function WithdrawalForm({ onDone }: EntryFormProps) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
-  const payload = () => ({ date: new Date(date), fromBankAccountId: from, toBankAccountId: to, amountCents: centsOf(amount) ?? 0 });
-  const valid = !!from && !!to && from !== to && (centsOf(amount) ?? 0) > 0;
-  const cash = (ctx?.bankAccounts ?? []).filter((b) => b.type === 'CASH');
-  const banks = (ctx?.bankAccounts ?? []).filter((b) => b.type === 'BANK');
+  const [rate, setRate] = useState('');
+  const accounts = ctx?.bankAccounts ?? [];
+  const fromAcc = accounts.find((b) => b.id === from);
+  const toAcc = accounts.find((b) => b.id === to);
+  const cross = !!fromAcc && !!toAcc && fromAcc.currency !== toAcc.currency;
+  const payload = () => ({ date: new Date(date), fromBankAccountId: from, toBankAccountId: to, amountCents: centsOf(amount) ?? 0, fxRateBp: cross ? rateBpOf(rate) : undefined });
+  const valid = !!from && !!to && from !== to && (centsOf(amount) ?? 0) > 0 && (!cross || rateBpOf(rate) !== undefined || !rate.trim());
+  const cash = accounts.filter((b) => b.type === 'CASH');
+  const banks = accounts.filter((b) => b.type === 'BANK');
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-3">
@@ -1152,10 +1179,11 @@ export function WithdrawalForm({ onDone }: EntryFormProps) {
         </div>
       </div>
       <div>
-        <FieldLabel>Amount</FieldLabel>
+        <FieldLabel hint={cross ? `Amount in ${fromAcc?.currency} — the money leaving the bank account.` : undefined}>Amount</FieldLabel>
         <MoneyInput value={amount} onChange={setAmount} />
       </div>
-      <ReviewRow items={[{ label: 'Entry', value: 'dr Cash / cr Bank — money withdrawn to hand' }]} />
+      {cross ? <ExchangeRateField rate={rate} onRate={setRate} fromCur={fromAcc?.currency ?? ''} toCur={toAcc?.currency ?? ''} /> : null}
+      <ReviewRow items={[{ label: 'Entry', value: cross ? 'currency exchange — USD sold/bought at the chosen rate, FX difference to 4210' : 'dr Cash / cr Bank — money withdrawn to hand' }]} />
       <Actions busy={busy} onDone={onDone} onDraft={() => valid && submit(payload(), true, onDone)} onPost={() => valid && submit(payload(), false, onDone)} />
     </div>
   );
@@ -1168,9 +1196,14 @@ export function TransferForm({ onDone }: EntryFormProps) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
-  const payload = () => ({ date: new Date(date), fromBankAccountId: from, toBankAccountId: to, amountCents: centsOf(amount) ?? 0 });
-  const valid = !!from && !!to && from !== to && (centsOf(amount) ?? 0) > 0;
-  const banks = (ctx?.bankAccounts ?? []).filter((b) => b.type === 'BANK');
+  const [rate, setRate] = useState('');
+  const accounts = ctx?.bankAccounts ?? [];
+  const fromAcc = accounts.find((b) => b.id === from);
+  const toAcc = accounts.find((b) => b.id === to);
+  const cross = !!fromAcc && !!toAcc && fromAcc.currency !== toAcc.currency;
+  const payload = () => ({ date: new Date(date), fromBankAccountId: from, toBankAccountId: to, amountCents: centsOf(amount) ?? 0, fxRateBp: cross ? rateBpOf(rate) : undefined });
+  const valid = !!from && !!to && from !== to && (centsOf(amount) ?? 0) > 0 && (!cross || rateBpOf(rate) !== undefined || !rate.trim());
+  const banks = accounts.filter((b) => b.type === 'BANK');
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2">
@@ -1179,7 +1212,7 @@ export function TransferForm({ onDone }: EntryFormProps) {
           <DateInput value={date} onChange={setDate} />
         </div>
         <div>
-          <FieldLabel>Amount</FieldLabel>
+          <FieldLabel hint={cross ? `Amount in ${fromAcc?.currency} — the money leaving the paying account.` : undefined}>Amount</FieldLabel>
           <MoneyInput value={amount} onChange={setAmount} />
         </div>
       </div>
@@ -1193,7 +1226,8 @@ export function TransferForm({ onDone }: EntryFormProps) {
           <OptionsSelect value={to} onChange={setTo} options={banks.map((b) => ({ value: b.id, label: b.name }))} />
         </div>
       </div>
-      <ReviewRow items={[{ label: 'Entry', value: 'dr receiving bank / cr paying bank — internal transfer (excluded from cash flow)' }]} />
+      {cross ? <ExchangeRateField rate={rate} onRate={setRate} fromCur={fromAcc?.currency ?? ''} toCur={toAcc?.currency ?? ''} /> : null}
+      <ReviewRow items={[{ label: 'Entry', value: cross ? 'currency exchange — USD sold/bought at the chosen rate, FX difference to 4210' : 'dr receiving bank / cr paying bank — internal transfer (excluded from cash flow)' }]} />
       <Actions busy={busy} onDone={onDone} onDraft={() => valid && submit(payload(), true, onDone)} onPost={() => valid && submit(payload(), false, onDone)} />
     </div>
   );
@@ -1205,8 +1239,10 @@ export function BankChargeForm({ onDone }: EntryFormProps) {
   const [bank, setBank] = useState('');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
-  const payload = () => ({ date: new Date(date), bankAccountId: bank, amountCents: centsOf(amount) ?? 0, description });
-  const valid = !!bank && (centsOf(amount) ?? 0) > 0;
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
+  const payload = () => ({ date: new Date(date), bankAccountId: bank, amountCents: centsOf(amount) ?? 0, description, currency: cur, fxRateBp: rateBpOf(rate) });
+  const valid = !!bank && (centsOf(amount) ?? 0) > 0 && (cur !== 'USD' || rateBpOf(rate) !== undefined || !rate.trim());
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-3">
@@ -1220,6 +1256,7 @@ export function BankChargeForm({ onDone }: EntryFormProps) {
           <MoneyInput value={amount} onChange={setAmount} />
         </div>
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} label="Charge currency" />
       <div>
         <FieldLabel>Description</FieldLabel>
         <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. SMS fee, annual card fee" />
@@ -1236,8 +1273,10 @@ export function BankInterestForm({ onDone }: EntryFormProps) {
   const [bank, setBank] = useState('');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
-  const payload = () => ({ date: new Date(date), bankAccountId: bank, amountCents: centsOf(amount) ?? 0, description });
-  const valid = !!bank && (centsOf(amount) ?? 0) > 0;
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
+  const payload = () => ({ date: new Date(date), bankAccountId: bank, amountCents: centsOf(amount) ?? 0, description, currency: cur, fxRateBp: rateBpOf(rate) });
+  const valid = !!bank && (centsOf(amount) ?? 0) > 0 && (cur !== 'USD' || rateBpOf(rate) !== undefined || !rate.trim());
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-3">
@@ -1251,6 +1290,7 @@ export function BankInterestForm({ onDone }: EntryFormProps) {
           <MoneyInput value={amount} onChange={setAmount} />
         </div>
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} label="Interest currency" />
       <div>
         <FieldLabel>Description</FieldLabel>
         <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. savings profit share" />

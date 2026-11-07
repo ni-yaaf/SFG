@@ -234,13 +234,24 @@ async function undoDomainEffects(ctx: PostCtx, t: Transaction) {
         if (!sh) throw new PostingError('Shipment not found.');
         const pay = await ctx.tx.shipmentPayment.findFirst({ where: { transactionId: t.id } });
         if (pay) {
+          // USD outstanding the original payment had reduced:
+          //  - a USD payment reduced it by its USD amount;
+          //  - an MVR payment (conversion) reduced it by the MVR amount at the
+          //    shipment's settlement rate — recompute symmetrically here.
+          let fcDecrement = 0;
+          if (sh.currency === 'USD' && sh.fxRateBp) {
+            fcDecrement =
+              t.fcAmountCents != null
+                ? n(t.fcAmountCents)
+                : Math.min(Math.round((n(pay.amountCents) * 10000) / sh.fxRateBp), Math.max(n(sh.fcNetCents) - n(sh.fcReceivedCents), 0));
+          }
           await ctx.tx.shipment.update({
             where: { id: sh.id },
             data: {
               receivedCents: { decrement: pay.amountCents },
               outstandingCents: { increment: pay.amountCents },
               // a USD agent payment also reduced the USD-denominated outstanding
-              ...(sh.currency === 'USD' && t.fcAmountCents != null ? { fcReceivedCents: { decrement: n(t.fcAmountCents) } } : {}),
+              ...(fcDecrement > 0 ? { fcReceivedCents: { decrement: fcDecrement } } : {}),
             },
           });
           await ctx.tx.shipmentPayment.delete({ where: { id: pay.id } });

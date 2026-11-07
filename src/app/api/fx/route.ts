@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { guard, ok, bad, ApiError } from '@/server/api';
-import { listRates, addRate, getFxPosition, revalueBankAccount } from '@/server/accounting/fxops';
+import { listRates, addRate, getFxPosition, revalueBankAccount, revalueArAp } from '@/server/accounting/fxops';
 import { parseRateToBp } from '@/server/accounting/fx';
 
 // /api/fx — exchange-rate management + FX position + USD revaluation
@@ -41,6 +41,15 @@ export const POST = guard(async (req: NextRequest, { session }) => {
       return ok(result);
     } catch (e) {
       throw new ApiError(e instanceof Error ? e.message : 'Revaluation failed.', 400);
+    }
+  }
+
+  if (body.action === 'revalueArAp') {
+    try {
+      const result = await revalueArAp(actor);
+      return ok(result);
+    } catch (e) {
+      throw new ApiError(e instanceof Error ? e.message : 'AR/AP revaluation failed.', 400);
     }
   }
 

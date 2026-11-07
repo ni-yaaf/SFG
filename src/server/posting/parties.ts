@@ -3,6 +3,7 @@ import { createPostedJournal, type LineSpec } from '../accounting/engine';
 import { currencySchema, fxRateSchema, resolveRate, fxToBaseNum } from '../accounting/fx';
 import {
   allocateSupplierPayment,
+  bankLineFx,
   bankRef,
   finalizeTransaction,
   loadAccounts,
@@ -11,6 +12,7 @@ import {
   mustAccount,
   type PostCtx,
 } from './core';
+import { reversePendingArApRevaluation } from '../accounting/fxops';
 
 // SFG — supplier payments. Reduces the supplier's Accounts Payable subledger
 // and FIFO-allocates across their open credit transactions.
@@ -36,9 +38,19 @@ export async function postSupplierPayment(ctx: PostCtx, p: z.infer<typeof suppli
   const ap = oneByCategory(accounts, 'AP', 'Accounts payable');
   const fx = await resolveRate(ctx.tx, p.date, p.currency, p.fxRateBp);
   const currency = fx.currency;
+  const isUsd = fx.currency === 'USD';
+  const rateBp = isUsd ? fx.rateBp : 0;
   const fcPaidCents = currency === 'USD' ? p.amountCents : null;
   const baseAmount = currency === 'USD' ? fxToBaseNum(p.amountCents, fx.rateBp) : p.amountCents;
   const fcMeta = currency === 'USD' ? { currency, fcCents: p.amountCents, fxRateBp: fx.rateBp } : {};
+
+  // currency compatibility first — before ANY state is created (revaluation
+  // reversal, allocation, transaction row), so a rejected entry leaves nothing
+  const bankFx = bankLineFx(bank!, { currency, fcCents: isUsd ? p.amountCents : null, rateBp: isUsd ? rateBp : null });
+
+  // paying USD payables restores the raw booking-rate basis: withdraw any
+  // pending AP revaluation first so realized FX is never double counted
+  await reversePendingArApRevaluation(ctx.tx, p.date, 'AP');
 
   // allocate FIRST so the released book value and FX delta are known before the JE
   const tr = await finalizeTransaction(ctx, existingTxId, {
@@ -68,10 +80,10 @@ export async function postSupplierPayment(ctx: PostCtx, p: z.infer<typeof suppli
   const apDebit = baseAmount + alloc.fxDeltaCents;
   // NB: the AP release line carries no fc/rate metadata — it releases book
   // value (possibly across credit transactions booked at different rates).
-  // The cash line carries the true USD amount at the payment-date rate.
+  // The cash line records what the ACCOUNT holds — fc only on a USD account.
   const lines: LineSpec[] = [
     { accountId: ap.id, debit: apDebit, partyType: 'SUPPLIER', partyId: p.supplierId, memo: 'Accounts payable' },
-    { accountId: bank!.glAccountId, credit: baseAmount, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...fcMeta },
+    { accountId: bank!.glAccountId, credit: baseAmount, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...bankFx },
   ];
   if (alloc.fxDeltaCents > 0) {
     const fxAcc = mustAccount(accounts, '4210', 'Realized FX gain/(loss)');

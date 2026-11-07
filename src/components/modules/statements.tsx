@@ -48,7 +48,7 @@ export function StatementsModule() {
     banks: { bankAccountId: string; name: string; fcBalanceCents: number; bookBalanceCents: number; currentRateBp: number | null; currentMvrCents: number; unrealizedCents: number; lastEvalRef: string | null }[];
     receivables: { customerId: string; customerName: string; fcCents: number; bookCents: number }[];
     payables: { supplierId: string; supplierName: string; fcCents: number; bookCents: number }[];
-    totals: { fcAssetsCents: number; fcLiabilitiesCents: number; unrealizedCents: number };
+    totals: { fcAssetsCents: number; fcLiabilitiesCents: number; unrealizedCents: number; arUnrealizedCents: number; apUnrealizedCents: number; lastArEvalRef: string | null; lastApEvalRef: string | null };
   }>(tab === 'fx' ? '/api/fx?view=position' : null, [tab]);
 
   const presetObj = resolvePreset(preset)!;
@@ -321,7 +321,7 @@ export function StatementsModule() {
               <div className="space-y-3 text-sm">
                 <p className="text-xs text-muted-foreground">
                   Latest USD rate: {fxPos.rateBp ? `${(fxPos.rateBp / 10000).toFixed(4)} MVR per USD` : 'none recorded (Settings → Exchange rates)'}.
-                  Realized FX gains/losses post automatically when USD receivables/payables are settled; USD bank accounts can be revalued below (account 4211, reverse-previous).
+                  Realized FX gains/losses post automatically when USD receivables/payables are settled. USD bank accounts and open USD receivables/payables can each be revalued to the latest rate (account 4211, reverse-previous — a later settlement withdraws its own revaluation first, so nothing is ever counted twice).
                 </p>
                 <div>
                   <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">USD bank accounts</p>
@@ -380,6 +380,11 @@ export function StatementsModule() {
                         <span className="tabular text-muted-foreground">book {fmtMVR(r.bookCents)}</span>
                       </p>
                     ))}
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Unrealized at the latest rate:{' '}
+                      <span className={`font-semibold tabular ${fxPos.totals.arUnrealizedCents < 0 ? 'text-destructive' : 'text-[color:var(--olive)]'}`}>{fmtMVR(fxPos.totals.arUnrealizedCents, { sign: true })}</span>
+                      {fxPos.totals.lastArEvalRef ? <span className="ml-1 text-[10px]">(last eval {fxPos.totals.lastArEvalRef})</span> : null}
+                    </p>
                   </div>
                   <div>
                     <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Open USD payables</p>
@@ -389,7 +394,41 @@ export function StatementsModule() {
                         <span className="tabular text-muted-foreground">book {fmtMVR(p.bookCents)}</span>
                       </p>
                     ))}
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Unrealized at the latest rate:{' '}
+                      <span className={`font-semibold tabular ${fxPos.totals.apUnrealizedCents < 0 ? 'text-destructive' : 'text-[color:var(--olive)]'}`}>{fmtMVR(fxPos.totals.apUnrealizedCents, { sign: true })}</span>
+                      {fxPos.totals.lastApEvalRef ? <span className="ml-1 text-[10px]">(last eval {fxPos.totals.lastApEvalRef})</span> : null}
+                    </p>
                   </div>
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">
+                    Revalue open USD receivables &amp; payables to the latest rate (4211 unrealized FX). Reverse-previous: re-running replaces the earlier revaluation; settling a customer/supplier withdraws it first.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      try {
+                        const res = await (await import('@/lib/api-client')).api.post<{
+                          rateBp: number;
+                          ar: { journalRef: string | null; deltaCents: number; note?: string };
+                          ap: { journalRef: string | null; deltaCents: number; note?: string };
+                        }>('/api/fx', { action: 'revalueArAp' });
+                        const parts: string[] = [];
+                        if (res.ar.journalRef) parts.push(`AR ${res.ar.journalRef} (${fmtMVR(res.ar.deltaCents, { sign: true })})`);
+                        else if (res.ar.note) parts.push(`AR: ${res.ar.note}`);
+                        if (res.ap.journalRef) parts.push(`AP ${res.ap.journalRef} (${fmtMVR(res.ap.deltaCents, { sign: true })})`);
+                        else if (res.ap.note) parts.push(`AP: ${res.ap.note}`);
+                        toast.success(parts.join(' · ') || 'Nothing to revalue.');
+                        void refreshFx();
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : 'AR/AP revaluation failed.');
+                      }
+                    }}
+                  >
+                    Revalue AR/AP
+                  </Button>
                 </div>
               </div>
             )}
