@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // SFG — INDEPENDENT end-to-end verification of the accounting engine.
-// Drives the LIVE application through its real HTTP API (exactly what the UI
-// calls), posts one realistic month of Saimaa Family Group operations, then
-// pulls every financial statement and ties them out against figures computed
+// Drives the application through its real HTTP API (exactly what the UI calls),
+// posts one realistic month of Saimaa Family Group operations, then pulls
+// every financial statement and ties them out against figures computed
 // BY HAND in this script (not by the app's own self-test code).
 //
-// Afterwards the database is wiped back to the clean book (wipe script), so
-// no test residue remains.
+// ISOLATION: this suite posts its own data and must run against a DISPOSABLE
+// database. Use scripts/run-e2e-isolated.sh, which creates a throwaway DB,
+// runs this suite against it, and discards the database afterwards. The
+// suite refuses to start if the target book already has transactions, and
+// runs the setup wizard itself when pointed at a fresh database (demo off).
 const BASE = process.env.BASE || 'http://localhost:3000';
 const EMAIL = '[redacted]';
 const PASSWORD = '[REDACTED]';
@@ -18,7 +21,9 @@ const eq = (a, b) => (BigInt(a) === BigInt(b));
 const fmt = (c) => `MVR ${(Number(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
 
 let failures = 0;
+let executed = 0;
 function check(name, cond, detail = '') {
+  executed++;
   if (cond) {
     console.log(`  ok    ${name}`);
   } else {
@@ -53,6 +58,27 @@ async function api(path, init) {
 console.log('SFG independent end-to-end verification');
 console.log('=======================================\n');
 
+// ---------- fresh-database bootstrap ----------
+// If the target book is unset, run the setup wizard first (demo off). This is
+// what makes the suite self-sufficient on a disposable database.
+{
+  const st = await (await req('/api/setup')).json();
+  if (st?.needed) {
+    const res = await req('/api/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        admin: { name: 'Niyaaf', email: EMAIL, password: PASSWORD },
+        company: { name: 'Saimaa Family Group' },
+        accounts: [],
+        loadDemo: false,
+      }),
+    });
+    if (res.status !== 200 && res.status !== 201) throw new Error(`setup wizard failed: ${res.status}`);
+    console.log('setup wizard completed on the fresh database (demo off)');
+  }
+}
+
 await req('/api/auth/csrf');
 const csrf = await (await req('/api/auth/csrf')).json();
 await req('/api/auth/callback/credentials', {
@@ -63,6 +89,18 @@ await req('/api/auth/callback/credentials', {
 const session = await (await req('/api/auth/session')).json();
 if (!session?.user?.email) throw new Error('login failed');
 console.log(`signed in as ${session.user.email}\n`);
+
+// ---------- isolation guard ----------
+// This suite posts its own data; refuse to run against a book that already
+// has transactions (a real book would be polluted).
+{
+  const existing = await api('/api/transactions');
+  if ((existing?.rows ?? []).length > 0) {
+    console.error('REFUSING TO RUN: the target book already has transactions.');
+    console.error('This suite must run against a disposable database — use scripts/run-e2e-isolated.sh.');
+    process.exit(1);
+  }
+}
 
 const D = (offsetDays) => {
   const d = new Date(Date.now() - offsetDays * 86400000);
@@ -282,6 +320,50 @@ console.log('\nPhase 4 — currency enforcement & FX completeness');
   const reval2 = await api('/api/fx', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'revalueArAp' }) });
   check('reval refresh: AP −MVR 90.00 again, never stacks', eq(reval2.ap.deltaCents, -MVR(90)) && eq(await balNow('4211'), -MVR(90)), `ap ${fmt(reval2.ap.deltaCents)}, 4211 ${fmt(await balNow('4211'))}`);
 
+  // (e) part-paid USD purchase: the open payable must come from the AP
+  //     control-account ledger (the credit portion on its journal line),
+  //     NEVER from the payment-method label — a part-paid purchase is
+  //     recorded with a mixed label ('BML MVR + credit'), not 'Credit'.
+  const supMixed = await api('/api/suppliers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Part-Paid Marine Supply', phone: '3004444' }) });
+  const mixed = await post('FISH_PURCHASE', {
+    date: new Date(D(4)), supplierId: supMixed.id,
+    lines: [{ speciesId: sp2, weightG: KG(40), unitCostCents: USD(25) }], // USD 1,000 total (40 kg × 25/kg)
+    currency: 'USD', paidNowCents: USD(400), bankAccountId: bmlMvr.id, // USD 400 paid now (MVR account — converted before deposit), USD 600 on credit
+    notes: 'part-paid at purchase',
+  });
+  const mixedDetail = await api(`/api/transactions/${mixed.transactionId}`);
+  const mixedMethod = mixedDetail?.transaction?.method ?? mixed?.method;
+  check('part-paid purchase: recorded with the mixed method label (never exactly “Credit”)', typeof mixedMethod === 'string' && mixedMethod.includes('credit') && mixedMethod !== 'Credit', String(mixedMethod));
+  const posMixed = await api('/api/fx?view=position');
+  const mixedRow = posMixed.payables.find((p) => p.supplierName === 'Part-Paid Marine Supply');
+  check('part-paid purchase: FX position lists the open payable — USD 600.00 (credit portion, not the USD 1,000 total)', mixedRow && eq(mixedRow.fcCents, USD(600)), mixedRow ? `$${mixedRow.fcCents / 100}` : 'missing');
+  check('part-paid purchase: payable book value = MVR 9,252.00 (USD 600 × 15.42)', mixedRow && eq(mixedRow.bookCents, MVR(9252)), mixedRow ? fmt(mixedRow.bookCents) : 'missing');
+  const apMixed1 = await api('/api/statements?type=ap&preset=all');
+  check('part-paid purchase: AP statement agrees (MVR 9,252.00)', eq(apMixed1.bySupplier.find((s) => s.name === 'Part-Paid Marine Supply')?.balanceCents ?? 0, MVR(9252)));
+
+  // settle Overseas Gear first so the Part-Paid reval is measured alone.
+  // Paying a payable above its booking rate is a realized FX LOSS; the
+  // settlement also withdraws the pending AP revaluation (4211 → 0).
+  const fx4210BeforePay = await balNow('4210');
+  await post('SUPPLIER_PAYMENT', { date: new Date(D(0)), supplierId: supFx.id, amountCents: USD(500), currency: 'USD', bankAccountId: bmlUsd.id, reference: 'settle gear payable' });
+  check('paying the revalued payable: realized FX loss MVR 90.00 (paid USD 500 @15.60 vs booked @15.42)', (await balNow('4210')) - fx4210BeforePay === -MVR(90), fmt((await balNow('4210')) - fx4210BeforePay));
+  const apFx4 = await api('/api/statements?type=ap&preset=all');
+  check('paying the revalued payable: Overseas Gear AP back to 0', eq(apFx4.bySupplier.find((s) => s.name === 'Overseas Gear Co.')?.balanceCents ?? 0, 0));
+  check('paying the revalued payable: pending AP reval withdrawn (4211 back to 0)', eq(await balNow('4211'), 0), fmt(await balNow('4211')));
+  const posAfterPay = await api('/api/fx?view=position');
+  check('paying the revalued payable: FX position no longer lists Overseas Gear', !posAfterPay.payables.some((p) => p.supplierName === 'Overseas Gear Co.'));
+  const usdBank4 = posAfterPay.banks.find((b) => b.name === 'BML USD');
+  check('paying the revalued payable: USD bank holds USD 25,100 (25,600 after the settlement inflow, − 500 paid)', usdBank4 && eq(usdBank4.fcBalanceCents, USD(25100)), usdBank4 ? `$${usdBank4.fcBalanceCents / 100}` : 'missing');
+
+  const reval3 = await api('/api/fx', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'revalueArAp' }) });
+  check('part-paid reval: AP −MVR 108.00 (USD 600: book 9,252 − 9,360 at 15.60)', reval3.ap.journalRef && eq(reval3.ap.deltaCents, -MVR(108)), fmt(reval3.ap.deltaCents));
+  check('part-paid reval: no USD receivables open — the AR side is a no-op', reval3.ar.deltaCents === 0 && reval3.ar.journalRef === null, fmt(reval3.ar.deltaCents));
+  check('part-paid reval: 4211 = −MVR 108.00', eq(await balNow('4211'), -MVR(108)), fmt(await balNow('4211')));
+  const apMixed2 = await api('/api/statements?type=ap&preset=all');
+  check('part-paid reval: AP statement shows Part-Paid at MVR 9,360.00', eq(apMixed2.bySupplier.find((s) => s.name === 'Part-Paid Marine Supply')?.balanceCents ?? 0, MVR(9360)));
+  const reval4 = await api('/api/fx', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'revalueArAp' }) });
+  check('part-paid reval refresh: still −MVR 108.00, never stacks', eq(reval4.ap.deltaCents, -MVR(108)) && eq(await balNow('4211'), -MVR(108)), `ap ${fmt(reval4.ap.deltaCents)}, 4211 ${fmt(await balNow('4211'))}`);
+
   const tb4 = await api('/api/accounting?view=trial-balance');
   check('phase 4: trial balance still balanced', tb4.balanced === true);
   const bs4 = await api('/api/statements?type=balance&preset=all');
@@ -289,4 +371,6 @@ console.log('\nPhase 4 — currency enforcement & FX completeness');
 }
 
 console.log('\n' + (failures === 0 ? 'ALL CHECKS PASSED — the books tie out end to end.' : `${failures} CHECK(S) FAILED.`));
+console.log(`RESULT: ${executed} checks executed — ${executed - failures} passed, ${failures} failed.`);
+console.log('(68 call sites in source; the reversal block contributes 3 on a clean run / 1 on failure, so a clean run executes 67)');
 process.exit(failures === 0 ? 0 : 1);

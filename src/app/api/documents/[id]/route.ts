@@ -1,21 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
-import { readFile } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, isSafeInline, checkMagic, mimeFor } from '@/lib/filetypes';
 
 // GET /api/documents/[id]?download=1 — auth-gated file access
-// PATCH — replace (history preserved via replacedById)
-// DELETE — remove
+// PATCH — attach/detach (JSON), or replace the file (multipart/form-data:
+//        action=replace + file). The body is read exactly once — as JSON or
+//        as form data, never both.
+// DELETE — remove the record AND its physical file from storage
 const STORAGE_DIR = path.join(process.cwd(), 'db', 'storage');
+
+/** Resolve a storage key to an absolute path, refusing anything that would
+ *  escape the storage directory (defence in depth — storage keys are
+ *  server-generated, but never trust a stored path at delete time). */
+function storagePath(storageKey: string): string | null {
+  const resolved = path.resolve(STORAGE_DIR, storageKey);
+  const root = path.resolve(STORAGE_DIR);
+  if (resolved !== root && !resolved.startsWith(root + path.sep)) return null;
+  return resolved;
+}
 
 export const GET = guard(async (req: NextRequest, { params }) => {
   const { id } = await params;
   const doc = await db.document.findUnique({ where: { id } });
   if (!doc) throw new ApiError('Document not found.', 404);
+  const target = storagePath(doc.storageKey);
   try {
-    const buf = await readFile(path.join(STORAGE_DIR, doc.storageKey));
+    const buf = await readFile(target ?? '');
     const download = new URL(req.url).searchParams.get('download') === '1';
     // Inline display only for a safe whitelist (PDF/images); anything else
     // downloads. Content-Type is derived server-side from the extension.
@@ -35,18 +48,17 @@ export const GET = guard(async (req: NextRequest, { params }) => {
 
 export const PATCH = guard(async (req: NextRequest, { params }) => {
   const { id } = await params;
-  const body = await req.json().catch(() => null);
   const doc = await db.document.findUnique({ where: { id } });
   if (!doc) throw new ApiError('Document not found.', 404);
-  // attach/detach to a transaction or replace the file
-  if (body?.transactionId !== undefined) {
-    const updated = await db.document.update({ where: { id }, data: { transactionId: body.transactionId || null } });
-    return ok(updated);
-  }
-  if (body?.action === 'replace') {
+
+  // multipart: file replacement (action=replace + file). Read the body ONCE —
+  // as form data. Never call req.json() first: it consumes the stream and
+  // breaks the formData() read that follows.
+  if ((req.headers.get('content-type') ?? '').includes('multipart/form-data')) {
     const form = await req.formData();
-    const file = form.get('file') as File | null;
-    if (!file) throw new ApiError('file is required for replace.');
+    if (form.get('action') !== 'replace') throw new ApiError('Unsupported multipart patch (expected action=replace).');
+    const file = form.get('file');
+    if (!(file instanceof File)) throw new ApiError('file is required for replace.');
     if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(`File too large (max ${MAX_UPLOAD_BYTES / 1024 / 1024} MB).`);
     if (!isAllowedUpload(file.name))
       throw new ApiError(`File type not allowed. Allowed extensions: ${ALLOWED_EXTENSIONS.join(', ')}.`);
@@ -73,6 +85,16 @@ export const PATCH = guard(async (req: NextRequest, { params }) => {
     await db.document.update({ where: { id }, data: { replacedById: replacement.id } });
     return ok(replacement, 201);
   }
+
+  // JSON: attach/detach to a transaction (no file involved)
+  const body = await req.json().catch(() => null);
+  if (body?.transactionId !== undefined) {
+    const updated = await db.document.update({ where: { id }, data: { transactionId: body.transactionId || null } });
+    return ok(updated);
+  }
+  if (body?.action === 'replace') {
+    throw new ApiError('Replace needs multipart/form-data with an "action=replace" field and a "file" field.');
+  }
   throw new ApiError('Unsupported patch.');
 });
 
@@ -80,6 +102,19 @@ export const DELETE = guard(async (_req: NextRequest, { params }) => {
   const { id } = await params;
   const doc = await db.document.findUnique({ where: { id } });
   if (!doc) throw new ApiError('Document not found.', 404);
+  // remove the physical file together with the record — a delete that leaves
+  // the file behind would silently leak storage. Path is safeguarded; a
+  // missing file (already gone) is fine, any other failure aborts the delete.
+  const target = storagePath(doc.storageKey);
+  if (target) {
+    try {
+      await unlink(target);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new ApiError('Could not remove the file from storage — the record was kept.', 500);
+      }
+    }
+  }
   await db.document.delete({ where: { id } });
-  return ok({ deleted: true });
+  return ok({ deleted: true, fileRemoved: target != null });
 });

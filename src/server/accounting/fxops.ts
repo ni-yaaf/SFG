@@ -28,6 +28,9 @@ import { createPostedJournal, reverseJournal, type LineSpec } from '@/server/acc
 
 type TxClient = Prisma.TransactionClient;
 
+const AR_REVAL_SOURCE = 'FX_REVALUATION_AR';
+const AP_REVAL_SOURCE = 'FX_REVALUATION_AP';
+
 export interface RateRow {
   id: string;
   date: Date;
@@ -68,19 +71,95 @@ export async function usdAccountPosition(tx: TxClient | typeof db, bankAccountId
 
 /** Reverse (and clear the pointer to) a bank account's pending unrealized-FX
  *  revaluation, if any. Used by revaluation refresh AND by currency exchanges
- *  out of the account, so both always measure from raw history. */
+ *  out of the account, so both always measure from raw history.
+ *  Returns false only when there is nothing to reverse. A reversal that FAILS
+ *  throws, aborting the caller — silently continuing would let a new
+ *  revaluation stack on top of the pending one. */
 export async function reversePendingBankRevaluation(tx: TxClient, bankAccountId: string, date: Date): Promise<boolean> {
   const ba = await tx.bankAccount.findUnique({ where: { id: bankAccountId } });
   if (!ba?.fxEvalEntryId) return false;
   const je = await tx.journalEntry.findUnique({ where: { id: ba.fxEvalEntryId } });
-  await tx.bankAccount.update({ where: { id: bankAccountId }, data: { fxEvalEntryId: null } }).catch(() => undefined);
+  await tx.bankAccount.update({ where: { id: bankAccountId }, data: { fxEvalEntryId: null } });
   if (!je || je.status !== 'POSTED' || je.reversedById) return false;
-  try {
-    await reverseJournal(tx, je.id, { date, memo: 'FX revaluation superseded', isDemo: je.isDemo });
-    return true;
-  } catch {
-    return false;
+  await reverseJournal(tx, je.id, { date, memo: 'FX revaluation superseded', isDemo: je.isDemo });
+  return true;
+}
+
+// ---------- open USD payables (AP control-account ledger + allocation subledger) ----------
+
+export interface OpenPayableRow {
+  supplierId: string;
+  supplierName: string;
+  fcCents: number; // open USD payable
+  bookCents: number; // its MVR book value (raw booking-rate basis)
+}
+
+/** Open USD payables per supplier. The source of truth is the accounts-payable
+ *  control-account ledger — NEVER the payment-method label:
+ *   - payable creation (including the credit portion of part-paid purchases,
+ *     which only ever touches AP) is read from each supplier's USD journal
+ *     lines on the AP account; a reversed purchase nets out through its
+ *     mirrored debit line;
+ *   - releases at settlement are read from the AP allocation subledger — the
+ *     settlement journal line itself carries no fc because it may release
+ *     book value across transactions booked at different rates; a reversed
+ *     payment restores the payable by deleting its allocations.
+ *  FX revaluation entries and the reversals that undid them are excluded, so
+ *  the basis is always the raw booking rate and can never stack with 4211. */
+async function openUsdPayables(client: TxClient | typeof db, apAccountId: string): Promise<OpenPayableRow[]> {
+  const entries = await client.journalEntry.findMany({
+    where: { status: 'POSTED' },
+    include: { lines: { where: { accountId: apAccountId, partyType: 'SUPPLIER' } } },
+  });
+  // revaluation entries (pending or already undone) never affect the raw basis
+  const revalIds = new Set(entries.filter((e) => e.sourceType === AP_REVAL_SOURCE).map((e) => e.id));
+  const revalReversalIds = new Set(
+    entries.filter((e) => e.sourceType === AP_REVAL_SOURCE && e.reversedById).map((e) => e.reversedById as string)
+  );
+
+  const created = new Map<string, { fc: number; book: number }>();
+  for (const e of entries) {
+    if (revalIds.has(e.id) || revalReversalIds.has(e.id)) continue;
+    for (const l of e.lines) {
+      if (l.partyType !== 'SUPPLIER' || !l.partyId) continue;
+      if (l.currency !== 'USD' || l.fcCents == null) continue; // the payable's USD dimension only
+      const isCredit = n(l.creditCents) > 0;
+      const cur = created.get(l.partyId) ?? { fc: 0, book: 0 };
+      cur.fc += isCredit ? n(l.fcCents) : -n(l.fcCents);
+      cur.book += isCredit ? n(l.creditCents) : -n(l.debitCents);
+      created.set(l.partyId, cur);
+    }
   }
+
+  const released = new Map<string, { fc: number; book: number }>();
+  const allocs = await client.allocation.findMany({ where: { kind: 'AP', fcCents: { not: null } } });
+  if (allocs.length) {
+    const txRows = await client.transaction.findMany({
+      where: { id: { in: allocs.map((a) => a.txId).filter((x): x is string => x != null) } },
+      select: { id: true, supplierId: true },
+    });
+    const supplierByTx = new Map(txRows.filter((t) => t.supplierId).map((t) => [t.id, t.supplierId as string]));
+    for (const a of allocs) {
+      if (!a.txId) continue;
+      const sid = supplierByTx.get(a.txId);
+      if (!sid) continue;
+      const cur = released.get(sid) ?? { fc: 0, book: 0 };
+      cur.fc += n(a.fcCents);
+      cur.book += n(a.amountCents);
+      released.set(sid, cur);
+    }
+  }
+
+  const suppliers = await client.supplier.findMany();
+  const nameById = new Map(suppliers.map((s) => [s.id, s.name]));
+  const out: OpenPayableRow[] = [];
+  for (const [supplierId, c] of created) {
+    const r = released.get(supplierId) ?? { fc: 0, book: 0 };
+    const fcOpen = c.fc - r.fc;
+    if (fcOpen <= 0) continue;
+    out.push({ supplierId, supplierName: nameById.get(supplierId) ?? '?', fcCents: fcOpen, bookCents: c.book - r.book });
+  }
+  return out.sort((a, b) => b.fcCents - a.fcCents);
 }
 
 // ---------- FX position report ----------
@@ -101,7 +180,9 @@ export interface FxPosition {
   banks: FxBankPosition[];
   /** open USD receivables: USD credit sales not yet settled in USD + USD agent shipment outstanding */
   receivables: { customerId: string; customerName: string; fcCents: number; bookCents: number }[];
-  /** open USD payables (USD credit purchases not yet settled in USD) */
+  /** open USD payables per supplier — AP control-account ledger + allocation
+   *  subledger (never the payment-method label), so part-paid purchases are
+   *  included with their credit portion */
   payables: { supplierId: string; supplierName: string; fcCents: number; bookCents: number }[];
   totals: {
     fcAssetsCents: number;
@@ -178,22 +259,18 @@ export async function getFxPosition(): Promise<FxPosition> {
     .filter((r) => r.fcCents > 0)
     .sort((a, b) => b.fcCents - a.fcCents);
 
-  // ---- open USD AP from subledger rows ----
-  const creditTx = await db.transaction.findMany({ where: { status: 'POSTED', method: 'Credit', supplierId: { not: null } } });
-  const allocs = await db.allocation.findMany({ where: { kind: 'AP' } });
-  const suppliers = await db.supplier.findMany();
-  const supById = new Map(suppliers.map((s) => [s.id, s.name]));
-  const payables: FxPosition['payables'] = [];
-  for (const t of creditTx) {
-    if (t.currency !== 'USD' || t.fcAmountCents == null) continue;
-    const tAllocs = allocs.filter((a) => a.txId === t.id);
-    const fcAlloc = tAllocs.reduce((s, a) => s + n(a.fcCents), 0);
-    const bookAlloc = tAllocs.reduce((s, a) => s + n(a.amountCents), 0);
-    const fcOpen = n(t.fcAmountCents) - fcAlloc;
-    if (fcOpen > 0) {
-      payables.push({ supplierId: t.supplierId!, supplierName: supById.get(t.supplierId ?? '') ?? '?', fcCents: fcOpen, bookCents: n(t.amountCents) - bookAlloc });
-    }
-  }
+  // ---- open USD AP from the AP control-account ledger + allocation subledger ----
+  // (never the payment-method label: a part-paid purchase is recorded with a
+  //  mixed label like 'BML MVR + credit', and its payable lives on the AP
+  //  journal line — not in the method string)
+  const apAccount = await db.account.findFirst({ where: { category: 'AP', isActive: true } });
+  if (!apAccount) throw new FxError('Accounts payable account is missing. Re-run setup.');
+  const payables: FxPosition['payables'] = (await openUsdPayables(db, apAccount.id)).map((r) => ({
+    supplierId: r.supplierId,
+    supplierName: r.supplierName,
+    fcCents: r.fcCents,
+    bookCents: r.bookCents,
+  }));
 
   const unrealized = bankOut.reduce((s, b) => s + b.unrealizedCents, 0);
   // live unrealized on open AR/AP at the latest rate
@@ -292,28 +369,24 @@ export async function revalueBankAccountTx(tx: TxClient, bankAccountId: string, 
 
 // ---------- AR / AP revaluation (4211, reverse-previous, per-party lines) ----------
 
-const AR_REVAL_SOURCE = 'FX_REVALUATION_AR';
-const AP_REVAL_SOURCE = 'FX_REVALUATION_AP';
-
 async function pendingRevalEntry(tx: TxClient, sourceType: string) {
   return tx.journalEntry.findFirst({ where: { sourceType, status: 'POSTED', reversedById: null } });
 }
 
 /** Reverse the pending AR or AP revaluation (used when a settlement restores
- *  the raw booking-rate basis, and by each revaluation refresh). */
+ *  the raw booking-rate basis, and by each revaluation refresh).
+ *  Returns false only when there is nothing to reverse. A reversal that FAILS
+ *  throws, aborting the caller — silently continuing would let a new
+ *  revaluation stack on top of the pending one. */
 export async function reversePendingArApRevaluation(tx: TxClient, date: Date, kind: 'AR' | 'AP'): Promise<boolean> {
   const je = await pendingRevalEntry(tx, kind === 'AR' ? AR_REVAL_SOURCE : AP_REVAL_SOURCE);
   if (!je) return false;
-  try {
-    await reverseJournal(tx, je.id, {
-      date,
-      memo: `Unrealized FX revaluation (${kind}) reversed — settlement restores the booking-rate basis`,
-      isDemo: je.isDemo,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  await reverseJournal(tx, je.id, {
+    date,
+    memo: `Unrealized FX revaluation (${kind}) reversed — settlement restores the booking-rate basis`,
+    isDemo: je.isDemo,
+  });
+  return true;
 }
 
 export interface ArApRevalDomainResult {
@@ -368,22 +441,14 @@ export async function revalueArApTx(tx: TxClient, actor: string): Promise<ArApRe
     addAr(sh.agentId, fcOpen, n(sh.outstandingCents));
   }
 
-  // ---- open USD AP per supplier ----
-  const creditTx = await tx.transaction.findMany({ where: { status: 'POSTED', method: 'Credit', supplierId: { not: null } } });
-  const allocs = await tx.allocation.findMany({ where: { kind: 'AP' } });
-  const suppliers = await tx.supplier.findMany();
-  const supById = new Map(suppliers.map((s) => [s.id, s]));
-  const apMap = new Map<string, { fcCents: number; bookCents: number }>();
-  for (const t of creditTx) {
-    if (t.currency !== 'USD' || t.fcAmountCents == null) continue;
-    const tAllocs = allocs.filter((a) => a.txId === t.id);
-    const fcOpen = n(t.fcAmountCents) - tAllocs.reduce((s, a) => s + n(a.fcCents), 0);
-    if (fcOpen <= 0) continue;
-    const cur = apMap.get(t.supplierId!) ?? { fcCents: 0, bookCents: 0 };
-    cur.fcCents += fcOpen;
-    cur.bookCents += n(t.amountCents) - tAllocs.reduce((s, a) => s + n(a.amountCents), 0);
-    apMap.set(t.supplierId!, cur);
-  }
+  // ---- open USD AP per supplier (AP control-account ledger + allocation
+  //      subledger — never the payment-method label, so part-paid purchases
+  //      with a mixed label are included) ----
+  const payables = await openUsdPayables(tx, ap.id);
+  const apMap = new Map<string, { fcCents: number; bookCents: number }>(
+    payables.map((p) => [p.supplierId, { fcCents: p.fcCents, bookCents: p.bookCents }])
+  );
+  const supById = new Map(payables.map((p) => [p.supplierId, p]));
 
   // ---- AR revaluation entry (per-party lines; gain = debit AR / credit 4211) ----
   let arResult: ArApRevalDomainResult = { journalRef: null, deltaCents: 0, parties: 0, note: 'No open USD receivables — nothing to revalue.' };
@@ -431,7 +496,7 @@ export async function revalueArApTx(tx: TxClient, actor: string): Promise<ArApRe
       if (v.fcCents <= 0) continue;
       const delta = v.bookCents - fxToBaseNum(v.fcCents, rate); // positive = payable shrinks = gain
       if (delta === 0) continue;
-      parties.push({ id: supplierId, name: supById.get(supplierId)?.name ?? '?', delta });
+      parties.push({ id: supplierId, name: supById.get(supplierId)?.supplierName ?? '?', delta });
     }
     if (parties.length > 0) {
       const lines: LineSpec[] = [];
