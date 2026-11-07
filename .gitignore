@@ -44,7 +44,6 @@ db/storage/
 /upload/
 /examples/
 /mini-services/
-/scripts/
 /tests/
 /.zscripts/
 Caddyfile
@@ -68,3 +67,5 @@ prompt
 server.log
 # Skills directory
 /skills/
+# local clean-install verification workspace
+clean-test/

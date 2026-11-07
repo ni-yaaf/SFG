@@ -19,15 +19,31 @@ export function SetupWizard() {
   const [busy, setBusy] = useState(false);
   const [admin, setAdmin] = useState({ name: '', email: '', password: '', confirm: '' });
   const [company, setCompany] = useState({ name: 'Saimaa Family Group', address: 'Velidhoo, Noonu Atoll, Maldives', phone: '', email: '' });
-  const [accounts, setAccounts] = useState<{ name: string; type: 'CASH' | 'BANK'; bankName: string; accountNo: string; opening: string }[]>([
-    { name: 'Cash on Hand', type: 'CASH', bankName: '', accountNo: '', opening: '' },
-    { name: 'BML — Main Account', type: 'BANK', bankName: 'Bank of Maldives', accountNo: '', opening: '' },
+  const [accounts, setAccounts] = useState<
+    { name: string; type: 'CASH' | 'BANK'; bankName: string; accountNo: string; opening: string; currency: 'MVR' | 'USD'; openingRate: string }[]
+  >([
+    { name: 'Cash on Hand', type: 'CASH', bankName: '', accountNo: '', opening: '', currency: 'MVR', openingRate: '' },
+    { name: 'BML — Main Account', type: 'BANK', bankName: 'Bank of Maldives', accountNo: '', opening: '', currency: 'MVR', openingRate: '' },
   ]);
   const [loadDemo, setLoadDemo] = useState(false); // opt-in: clean setup by default
 
   const valid0 = admin.name.trim().length >= 2 && /.+@.+\..+/.test(admin.email) && admin.password.length >= 8 && admin.password === admin.confirm;
 
+  // a USD account with an opening balance needs the rate used (MVR per 1 USD)
+  const rateBpOf = (v: string): number | null => {
+    const p = parseFloat(String(v).replace(/[,\s]/g, ''));
+    if (!isFinite(p) || p <= 0) return null;
+    return Math.round(p * 10000);
+  };
+  const invalidUsdOpening = accounts.find(
+    (a) => a.currency === 'USD' && (centsOf(a.opening) ?? 0) > 0 && (() => { const r = rateBpOf(a.openingRate); return r == null || r < 10000 || r > 1000000; })()
+  );
+
   const submit = async () => {
+    if (invalidUsdOpening) {
+      toast.error(`“${invalidUsdOpening.name}”: enter the exchange rate used for the USD opening balance (MVR per 1 USD, e.g. 15.42).`);
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
@@ -41,6 +57,8 @@ export function SetupWizard() {
             bankName: a.bankName.trim(),
             accountNo: a.accountNo.trim(),
             openingCents: centsOf(a.opening) ?? 0,
+            currency: a.currency,
+            openingRateBp: a.currency === 'USD' ? rateBpOf(a.openingRate) : null,
           })),
         loadDemo,
       };
@@ -133,10 +151,10 @@ export function SetupWizard() {
           <div className="space-y-3">
             <p className="text-sm font-medium">3 · Cash &amp; bank accounts (opening balances optional)</p>
             <p className="text-xs text-muted-foreground">
-              Opening balances post to Opening Balance Equity (3900). You can add more accounts later under Bank Accounts.
+              Opening balances post to Opening Balance Equity (3900). A USD account's opening balance is entered in USD together with the rate used. You can add more accounts later under Bank Accounts.
             </p>
             {accounts.map((a, i) => (
-              <div key={i} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[1fr_110px_140px_auto]">
+              <div key={i} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[1fr_100px_92px_1fr_auto]">
                 <div>
                   <Label className="text-xs">Account name</Label>
                   <Input value={a.name} onChange={(e) => setAccounts(accounts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
@@ -153,8 +171,30 @@ export function SetupWizard() {
                   </select>
                 </div>
                 <div>
-                  <Label className="text-xs">Opening balance</Label>
+                  <Label className="text-xs">Currency</Label>
+                  <select
+                    className="h-9 w-full rounded-md border bg-transparent px-2 text-sm"
+                    value={a.currency}
+                    onChange={(e) => setAccounts(accounts.map((x, j) => (j === i ? { ...x, currency: e.target.value as 'MVR' | 'USD', openingRate: e.target.value === 'USD' ? x.openingRate : '' } : x)))}
+                  >
+                    <option value="MVR">MVR</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+                <div>
+                  <Label className="text-xs">Opening balance{a.currency === 'USD' ? ' (USD)' : ''}</Label>
                   <MoneyInput value={a.opening} onChange={(v) => setAccounts(accounts.map((x, j) => (j === i ? { ...x, opening: v } : x)))} />
+                  {a.currency === 'USD' && (centsOf(a.opening) ?? 0) > 0 ? (
+                    <div className="mt-1.5">
+                      <Label className="text-xs">Rate — MVR per 1 USD (e.g. 15.42)</Label>
+                      <Input
+                        value={a.openingRate}
+                        onChange={(e) => setAccounts(accounts.map((x, j) => (j === i ? { ...x, openingRate: e.target.value } : x)))}
+                        inputMode="decimal"
+                        placeholder="15.42"
+                      />
+                    </div>
+                  ) : null}
                 </div>
                 <div className="flex items-end">
                   <Button variant="ghost" size="sm" onClick={() => setAccounts(accounts.filter((_, j) => j !== i))}>
@@ -163,7 +203,11 @@ export function SetupWizard() {
                 </div>
               </div>
             ))}
-            <Button variant="outline" size="sm" onClick={() => setAccounts([...accounts, { name: '', type: 'BANK', bankName: '', accountNo: '', opening: '' }])}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAccounts([...accounts, { name: '', type: 'BANK', bankName: '', accountNo: '', opening: '', currency: 'MVR', openingRate: '' }])}
+            >
               + Add account
             </Button>
           </div>

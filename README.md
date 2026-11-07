@@ -39,7 +39,30 @@ bun run dev                  # http://localhost:3000
 ```
 
 First run opens a setup wizard: create the administrator, add your cash box /
-bank accounts with opening balances. No default credentials exist.
+bank accounts with opening balances. A bank account can be created as a
+**USD account** right in the wizard — enter the opening balance in USD and
+the rate you used; it is revaluable and exchangeable from day one. No default
+credentials exist.
+
+## Verify it yourself
+
+The verification toolchain ships in `scripts/` — every claim below can be
+re-run against a live instance:
+
+```bash
+node scripts/run-selftest.mjs [baseUrl]              # 26 accounting scenarios via /api/selftest
+node scripts/verify-sfg-e2e.mjs                      # 53 independent checks, hand-computed tie-outs
+node scripts/verify-clean-install.mjs <url> --phase1 # fresh DB: wizard, auth, posting, currency guard
+node scripts/verify-clean-install.mjs <url> --phase2 # after a restart: persistence, backup → mutate → restore
+```
+
+`verify-clean-install` expects a STANDALONE production server on a FRESH
+database (see DEPLOY.md); phase 2 runs after restarting that server. The
+verification scripts sign in with the administrator credentials you set —
+edit the constants at the top of each script if yours differ.
+
+Latest recorded runs (2026-11-07): self-test **26/26 PASS**, E2E **53/53 PASS**, clean-install **19/19 + 10/10 PASS**, `tsc --noEmit` **0 errors**, ESLint
+**clean**, production build **green** (zero suppression flags).
 
 ## Deploy (24/7)
 

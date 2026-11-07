@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { hashPassword } from '@/server/auth';
 import { seedCoa, nextAccountCode, CASH_BAND, BANK_BAND } from '@/server/accounting/coa';
 import { createPostedJournal } from '@/server/accounting/engine';
+import { fxToBase } from '@/server/accounting/fx';
 
 // SFG — first-run setup wizard. Creates the administrator, company settings,
 // chart of accounts, the Fishing & Fish Sales division, default species,
@@ -47,6 +48,10 @@ const setupSchema = z.object({
         bankName: z.string().default(''),
         accountNo: z.string().default(''),
         openingCents: z.number().int().min(0).default(0),
+        // USD accounts hold US dollars; their opening balance is entered in USD
+        // and converted at openingRateBp (MVR per 1 USD × 10,000).
+        currency: z.enum(['MVR', 'USD']).default('MVR'),
+        openingRateBp: z.number().int().positive().optional().nullable(),
       })
     )
     .default([]),
@@ -79,6 +84,20 @@ export async function POST(req: NextRequest) {
   }
   const p = parsed.data;
   let demoError: string | null = null;
+
+  // a USD account with an opening balance needs the rate used — validate
+  // before anything is created so the wizard can show an actionable message
+  for (const acc of p.accounts) {
+    if (acc.currency === 'USD' && acc.openingCents > 0) {
+      const r = acc.openingRateBp ?? 0;
+      if (r < 10000 || r > 1000000) {
+        return NextResponse.json(
+          { error: `“${acc.name}”: a USD opening balance needs the exchange rate used (MVR per 1 USD, e.g. 15.42).` },
+          { status: 400 }
+        );
+      }
+    }
+  }
 
   await db.$transaction(async (tx) => {
     await tx.settings.create({
@@ -130,6 +149,12 @@ export async function POST(req: NextRequest) {
       const gl = await tx.account.create({
         data: { code, name: acc.name, type: 'ASSET', category: acc.type === 'CASH' ? 'CASH' : 'BANK' },
       });
+      // USD account: the opening amount is USD; book value converts at the
+      // given rate and the bank line carries the USD amount + rate so the
+      // account is revaluable (4211) and exchangeable from day one.
+      const isUsd = acc.currency === 'USD';
+      const openingBaseCents =
+        isUsd && acc.openingCents > 0 ? Number(fxToBase(acc.openingCents, acc.openingRateBp!)) : acc.openingCents;
       const bank = await tx.bankAccount.create({
         data: {
           name: acc.name,
@@ -137,19 +162,26 @@ export async function POST(req: NextRequest) {
           bankName: acc.bankName,
           accountNo: acc.accountNo,
           accountId: gl.id,
-          openingCents: acc.openingCents,
+          openingCents: openingBaseCents,
+          currency: isUsd ? 'USD' : 'MVR',
         },
       });
-      if (acc.openingCents > 0) {
+      if (openingBaseCents > 0) {
         await createPostedJournal(tx, {
           date: new Date(),
-          memo: `Opening balance — ${acc.name}`,
+          memo: `Opening balance — ${acc.name}${isUsd ? ` (USD ${(acc.openingCents / 100).toFixed(2)} @ ${(acc.openingRateBp! / 10000).toFixed(4)})` : ''}`,
           sourceModule: 'OPENING',
           sourceType: 'OPENING_BALANCE',
           sourceId: bank.id,
           lines: [
-            { accountId: gl.id, debit: acc.openingCents, bankAccountId: bank.id, memo: 'Opening balance' },
-            { accountId: openingEquity.id, credit: acc.openingCents, memo: 'Opening balance equity' },
+            {
+              accountId: gl.id,
+              debit: openingBaseCents,
+              bankAccountId: bank.id,
+              memo: 'Opening balance',
+              ...(isUsd ? { currency: 'USD', fcCents: acc.openingCents, fxRateBp: acc.openingRateBp! } : {}),
+            },
+            { accountId: openingEquity.id, credit: openingBaseCents, memo: 'Opening balance equity' },
           ],
         });
       }
