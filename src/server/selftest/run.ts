@@ -10,8 +10,12 @@ import { postLoanReceived, postLoanIssued, postLoanRepayment } from '@/server/po
 import { postAssetPurchase, runDepreciation } from '@/server/posting/assets';
 import { advanceNext } from '@/server/posting/recurring';
 import { createDraftTransaction, stockState, type PostCtx } from '@/server/posting/core';
-import { getTrialBalance, getAccountBalances, getARByCustomer, getBankBook, getInventoryValuation } from '@/server/reports/ledger';
+import { rateOn, resolveRate } from '@/server/accounting/fx';
+import { revalueBankAccountTx } from '@/server/accounting/fxops';
+import { ensureSystemAccounts } from '@/server/accounting/coa';
+import { getTrialBalance, getAccountBalances, getARByCustomer, getAPBySupplier, getBankBook, getInventoryValuation } from '@/server/reports/ledger';
 import { getIncomeStatement, getBalanceSheet } from '@/server/reports/statements';
+import { n } from '@/lib/bigmoney';
 
 // SFG — automated accounting accuracy tests (PRD §26).
 // All scenarios use FICTIONAL transactions and run inside a single database
@@ -35,6 +39,7 @@ function assert(cond: unknown, message: string): void {
 }
 
 const MVR = (v: number) => Math.round(v * 100);
+const USD = (v: number) => Math.round(v * 100);
 const KG = (v: number) => Math.round(v * 1000);
 
 async function servicePost(ctx: PostCtx, type: string, payload: unknown, existingTxId?: string) {
@@ -86,9 +91,20 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
 
         const custLocal = await tx.customer.create({ data: { code: 'TSTC1', name: 'Test Local Customer', type: 'LOCAL', isDemo: true } });
         const custAgent = await tx.customer.create({ data: { code: 'TSTA1', name: 'Test Malé Agent', type: 'AGENT', isDemo: true } });
+        const custExport = await tx.customer.create({ data: { code: 'TSTC2', name: 'Test Export Buyer', type: 'WHOLESALE', isDemo: true } });
         const supplier = await tx.supplier.create({ data: { code: 'TSTS1', name: 'Test Supplier', isDemo: true } });
         const spA = await tx.fishSpecies.create({ data: { name: 'Test Tuna', isDemo: true } });
         const spB = await tx.fishSpecies.create({ data: { name: 'Test Grouper', isDemo: true } });
+
+        // USD fixtures: dated exchange rates, a USD bank account, the FX GL accounts
+        await ensureSystemAccounts(tx);
+        await tx.exchangeRate.create({ data: { date: new Date('2026-01-01'), rateBp: 154200, source: 'SYSTEM', isDemo: true } }); // 15.42
+        await tx.exchangeRate.create({ data: { date: new Date('2026-05-01'), rateBp: 156000, source: 'SYSTEM', isDemo: true } }); // 15.60
+        await tx.exchangeRate.create({ data: { date: new Date('2026-06-01'), rateBp: 155000, source: 'SYSTEM', isDemo: true } }); // 15.50 (revaluation scenario)
+        const glUsd = await gl('1189', 'Test USD Bank', 'BANK');
+        const testUsdBank = await tx.bankAccount.create({
+          data: { name: 'Test USD Bank', type: 'BANK', bankName: 'Test USD Bank', accountId: glUsd.id, currency: 'USD', openingCents: 0, isDemo: true },
+        });
 
         // opening float
         await servicePost(ctx, 'CAPITAL_CONTRIBUTION', { date: new Date('2026-01-05'), bankAccountId: testBank.id, amountCents: MVR(5000), description: 'Test opening float' });
@@ -97,8 +113,8 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
         await run('Debit and credit equality', async () => {
           const inc = await servicePost(ctx, 'INCOME', { date: new Date('2026-01-10'), bankAccountId: testBank.id, amountCents: MVR(100), description: 'Test income' });
           const je = await tx.journalEntry.findUniqueOrThrow({ where: { id: (inc as unknown as { journalEntryId?: string }).journalEntryId ?? '' }, include: { lines: true } });
-          const dr = je.lines.reduce((s, l) => s + l.debitCents, 0);
-          const cr = je.lines.reduce((s, l) => s + l.creditCents, 0);
+          const dr = je.lines.reduce((s, l) => s + n(l.debitCents), 0);
+          const cr = je.lines.reduce((s, l) => s + n(l.creditCents), 0);
           assert(dr === cr, `debits ${dr} ≠ credits ${cr}`);
           assert(dr === MVR(100), 'amount mismatch');
           // engine must also reject an unbalanced entry
@@ -150,8 +166,8 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           assert(delta === MVR(3000), `revenue delta ${delta}, expected 3200 − 200 discount = 300000`);
           const s = await tx.sale.findUniqueOrThrow({ where: { id: (sale as unknown as { saleId: string }).saleId } });
           saleTxId = (sale as unknown as { transactionId: string }).transactionId;
-          saleTotal = s.totalCents;
-          saleOnCredit = s.onCreditCents;
+          saleTotal = n(s.totalCents);
+          saleOnCredit = n(s.onCreditCents);
           assert(s.status === 'POSTED', 'sale not posted');
           // AR for the TEST-ONLY customer must hold exactly the credit part
           const arTest = (await getARByCustomer(tx)).find((a) => a.id === custLocal.id)?.balanceCents ?? 0;
@@ -197,7 +213,7 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           assert((after['1199']?.balance ?? 0) - (before['1199']?.balance ?? 0) === MVR(6000), 'bank not increased by proceeds');
           const installments = await tx.loanInstallment.findMany({ where: { loanId } });
           assert(installments.length === 6, `expected 6 installments, got ${installments.length}`);
-          const sumP = installments.reduce((s, i) => s + i.principalCents, 0);
+          const sumP = installments.reduce((s, i) => s + n(i.principalCents), 0);
           assert(sumP === MVR(6000), `installment principals sum ${sumP}, expected 600000`);
           void loan;
           return 'MVR 6,000.00 received: dr Bank / cr Short-term loans; 6-installment schedule generated (flat 12% p.a.).';
@@ -263,7 +279,7 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           assert(arBefore - arMid === MVR(600), 'first partial payment did not reduce AR by its amount');
           const invMid = await tx.invoice.findFirstOrThrow({ where: { customerId: custLocal.id } });
           assert(invMid.status === 'PARTIAL', `invoice status ${invMid.status}, expected PARTIAL`);
-          assert(invMid.paidCents === MVR(1200) + MVR(600), `invoice paid ${invMid.paidCents}, expected 180000`);
+          assert(n(invMid.paidCents) === MVR(1200) + MVR(600), `invoice paid ${invMid.paidCents}, expected 180000`);
           await servicePost(ctx, 'CUSTOMER_PAYMENT', {
             date: new Date('2026-02-10'), customerId: custLocal.id, amountCents: MVR(1200), bankAccountId: testCash.id, reference: 'final',
           });
@@ -307,10 +323,10 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           void settlement;
           const sh = await tx.shipment.findUniqueOrThrow({ where: { id: shipId } });
           const commission = Math.round((MVR(2800) * 1000) / 10000); // 10%
-          assert(sh.commissionCents === commission, `commission ${sh.commissionCents}, expected ${commission}`);
+          assert(n(sh.commissionCents) === commission, `commission ${sh.commissionCents}, expected ${commission}`);
           const expectedNet = MVR(2800) - commission - MVR(150) - MVR(50);
-          assert(sh.netSettlementCents === expectedNet, `net ${sh.netSettlementCents}, expected ${expectedNet}`);
-          assert(sh.outstandingCents === expectedNet - MVR(2000), 'outstanding not net − received');
+          assert(n(sh.netSettlementCents) === expectedNet, `net ${sh.netSettlementCents}, expected ${expectedNet}`);
+          assert(n(sh.outstandingCents) === expectedNet - MVR(2000), 'outstanding not net − received');
           const balances = await getAccountBalances({}, tx);
           const exp5040Delta = (balances['5040']?.balance ?? 0) - exp5040Base;
           assert(exp5040Delta === commission, `agent commission expense delta ${exp5040Delta}, expected ${commission}`);
@@ -319,7 +335,7 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           assert(rev4010 - rev4010AtDispatch === MVR(2800), `Malé revenue delta ${rev4010 - rev4010AtDispatch}, expected 280000`);
           const consignmentAfter = (await getAccountBalances({}, tx))['1250']?.balance ?? 0;
           assert(consignmentAfter === consBefore, 'consignment not returned to its pre-dispatch level at settlement');
-          return `Dispatch moved stock to consignment (no revenue). Settlement: actual MVR 2,800.00, commission 10% = MVR ${(commission / 100).toFixed(2)}, net MVR ${(expectedNet / 100).toFixed(2)}, outstanding MVR ${(sh.outstandingCents / 100).toFixed(2)}.`;
+          return `Dispatch moved stock to consignment (no revenue). Settlement: actual MVR 2,800.00, commission 10% = MVR ${(commission / 100).toFixed(2)}, net MVR ${(expectedNet / 100).toFixed(2)}, outstanding MVR ${(n(sh.outstandingCents) / 100).toFixed(2)}.`;
         });
 
         // ================= 11. inventory costing (weighted average) =================
@@ -382,7 +398,7 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           await runDepreciation({ tx, isDemo: false, actor: 'self-test' }, '2026-02');
           const runs = await tx.depRun.findMany({ where: { assetId: assetRow.id } });
           assert(runs.length === 2, `expected 2 dep runs, got ${runs.length}`);
-          const total = runs.reduce((s, r) => s + r.amountCents, 0);
+          const total = runs.reduce((s, r) => s + n(r.amountCents), 0);
           assert(total === MVR(200), `accumulated dep ${total}, expected 20000 (2 × 100/month)`);
           const balances = await getAccountBalances({}, tx);
           assert(-(balances['1500']?.balance ?? 0) >= MVR(200), 'accumulated depreciation account not credited');
@@ -425,7 +441,7 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
               notes: 'Test: SMS fee not yet recorded', matchedCount: 1, unmatchedBookCount: 0, unmatchedStmtCount: 1, isDemo: true,
             },
           });
-          assert(rec.differenceCents === -MVR(12), 'stored difference mismatch');
+          assert(n(rec.differenceCents) === -MVR(12), 'stored difference mismatch');
           return `Book balance MVR ${(book.closing / 100).toFixed(2)}; statement MVR ${(stmtBalance / 100).toFixed(2)}; difference −MVR 12.00 recorded explicitly (never forced to zero).`;
         });
 
@@ -541,16 +557,18 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           // Exercises the PRODUCTION detector (src/server/posting/duplicates.ts)
           // — the same function the transactions API and CSV import use.
           const { findDuplicate } = await import('@/server/posting/duplicates');
-          const existing = await tx.transaction.findFirstOrThrow({ where: { type: 'EXPENSE', description: 'Test fuel' } });
+          const existingRow = await tx.transaction.findFirstOrThrow({ where: { type: 'EXPENSE', description: 'Test fuel' } });
+          const existing = { ...existingRow, amountCents: n(existingRow.amountCents) };
           const base = { id: '', ref: '', type: existing.type, amountCents: existing.amountCents, description: existing.description, date: existing.date };
           // 1) a clone within the 7-day window (same type, amount, description) must be flagged
           const clone = { ...base, id: 'clone-1', date: new Date(existing.date.getTime() + 86400000) };
           assert(findDuplicate([clone], existing) !== undefined, 'production detector failed to flag the in-window clone');
           // 2) the same clone is still found among the full posted set
-          const posted = await tx.transaction.findMany({
+          const postedRaw = await tx.transaction.findMany({
             where: { status: 'POSTED', type: 'EXPENSE' },
             select: { id: true, ref: true, type: true, amountCents: true, description: true, date: true },
           });
+          const posted = postedRaw.map((t) => ({ ...t, amountCents: n(t.amountCents) }));
           assert(findDuplicate(posted.concat([clone]), existing) !== undefined, 'production detector failed within the posted set');
           // 3) outside the 7-day window it must NOT be flagged
           const far = { ...base, id: 'clone-2', date: new Date(existing.date.getTime() + 8 * 86400000) };
@@ -562,6 +580,180 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           const otherDesc = { ...base, id: 'clone-4', description: 'Test fuel (different)' };
           assert(findDuplicate([otherDesc], existing) === undefined, 'detector flagged a different description');
           return `Production detector verified: same type+amount+description within 7 days flagged; outside window / different amount / different description are not.`;
+        });
+
+        // ================= 18. USD sale settled in USD at the same rate =================
+        await run('USD sale & payment (same rate — no FX difference)', async () => {
+          // local MVR purchase so USD-sale stock exists (100 kg @ MVR 60)
+          await servicePost(ctx, 'FISH_PURCHASE', {
+            date: new Date('2026-03-20'), supplierId: supplier.id,
+            lines: [{ speciesId: spB.id, weightG: KG(100), unitCostCents: MVR(60) }], paidNowCents: MVR(6000), bankAccountId: testBank.id,
+          });
+          const before4020 = (await getIncomeStatement({ from: new Date('2026-01-01'), to: new Date('2026-12-31') }, {}, tx)).revenue.find((r) => r.code === '4020')?.amount ?? 0;
+          const sale = await servicePost(ctx, 'FISH_SALE', {
+            date: new Date('2026-04-01'), customerId: custExport.id, channel: 'WHOLESALE',
+            currency: 'USD', // rate resolves to 15.42 (latest <= 2026-04-01)
+            lines: [{ speciesId: spB.id, weightG: KG(50), unitPriceCents: USD(100) }], // USD 100/kg
+            receivedCents: 0, createInvoice: true, dueDate: new Date('2026-04-30'), divisionId: division.id,
+          });
+          void sale;
+          // book revenue: USD 5,000 × 15.42 = MVR 77,100.00
+          const after4020 = (await getIncomeStatement({ from: new Date('2026-01-01'), to: new Date('2026-12-31') }, {}, tx)).revenue.find((r) => r.code === '4020')?.amount ?? 0;
+          assert(after4020 - before4020 === MVR(77100), `USD sale booked ${after4020 - before4020}, expected 7710000`);
+          const pay = await servicePost(ctx, 'CUSTOMER_PAYMENT', {
+            date: new Date('2026-04-20'), customerId: custExport.id, amountCents: USD(5000),
+            currency: 'USD', bankAccountId: testUsdBank.id, reference: 'export proceeds',
+          });
+          const p = pay as unknown as { fxDeltaCents: number; unallocatedCents: number };
+          assert(p.fxDeltaCents === 0, `same-rate payment must have zero FX delta, got ${p.fxDeltaCents}`);
+          assert(p.unallocatedCents === 0, 'payment must be fully allocated');
+          const arExport = (await getARByCustomer(tx)).find((a) => a.id === custExport.id)?.balanceCents ?? 0;
+          assert(arExport === 0, 'export customer AR not cleared');
+          const inv = await tx.invoice.findFirstOrThrow({ where: { customerId: custExport.id } });
+          assert(inv.status === 'PAID' && inv.currency === 'USD', 'USD invoice must be PAID and marked USD');
+          assert(n(inv.fcTotalCents) === USD(5000), 'invoice USD total mismatch');
+          return `USD 5,000 fish sale booked at 15.42 → MVR 77,100.00 revenue; USD invoice PAID; AR cleared; zero FX difference at the same rate.`;
+        });
+
+        // ================= 19. USD payment at a different rate → realized FX gain =================
+        await run('Realized FX gain on USD settlement', async () => {
+          const sale = await servicePost(ctx, 'FISH_SALE', {
+            date: new Date('2026-04-05'), customerId: custExport.id, channel: 'WHOLESALE',
+            currency: 'USD', // 15.42
+            lines: [{ speciesId: spB.id, weightG: KG(20), unitPriceCents: USD(100) }], // USD 2,000
+            receivedCents: 0, divisionId: division.id,
+          });
+          void sale;
+          const fxBefore = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          const pay = await servicePost(ctx, 'CUSTOMER_PAYMENT', {
+            date: new Date('2026-05-10'), customerId: custExport.id, amountCents: USD(2000),
+            currency: 'USD', bankAccountId: testUsdBank.id, reference: 'export proceeds 2',
+          });
+          const p = pay as unknown as { fxDeltaCents: number };
+          // booked AR: USD 2,000 × 15.42 = 30,840; cash: USD 2,000 × 15.60 = 31,200 → gain 360.00
+          assert(p.fxDeltaCents === MVR(360), `FX delta ${p.fxDeltaCents}, expected 36000`);
+          const fxAfter = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          assert(fxAfter - fxBefore === MVR(360), `4210 delta ${fxAfter - fxBefore}, expected 36000`);
+          const arExport = (await getARByCustomer(tx)).find((a) => a.id === custExport.id)?.balanceCents ?? 0;
+          assert(arExport === 0, 'AR must be fully cleared');
+          const saleRow = await tx.sale.findFirstOrThrow({ where: { customerId: custExport.id }, orderBy: { date: 'desc' } });
+          assert(n(saleRow.fcAllocatedCents) === USD(2000), 'USD credit must be fully allocated in USD terms');
+          const tb = await getTrialBalance({}, tx);
+          assert(tb.balanced, 'TB out of balance after FX settlement');
+          return `USD 2,000 booked @15.42 (MVR 30,840.00), settled @15.60 (MVR 31,200.00) → realized FX gain MVR 360.00 posted to 4210; AR cleared; TB balanced.`;
+        });
+
+        // ================= 20. USD expense on credit + USD supplier payment → realized FX loss =================
+        await run('Realized FX loss on USD payable', async () => {
+          await servicePost(ctx, 'EXPENSE', {
+            date: new Date('2026-04-02'), amountCents: USD(1000), currency: 'USD',
+            expenseAccountId: '5010', supplierId: supplier.id, description: 'Test imported gear (USD, credit)',
+          });
+          const apBefore = (await getAccountBalances({}, tx))['2000']?.balance ?? 0;
+          assert(apBefore > 0, 'USD credit expense must raise AP');
+          const fxBefore = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          const pay = await servicePost(ctx, 'SUPPLIER_PAYMENT', {
+            date: new Date('2026-05-12'), supplierId: supplier.id, amountCents: USD(1000),
+            currency: 'USD', bankAccountId: testUsdBank.id, reference: 'gear payment',
+          });
+          const p = pay as unknown as { fxDeltaCents: number; unallocatedCents: number };
+          // booked AP: USD 1,000 × 15.42 = 15,420; paid: USD 1,000 × 15.60 = 15,600 → loss 180.00
+          assert(p.fxDeltaCents === -MVR(180), `FX delta ${p.fxDeltaCents}, expected -18000`);
+          assert(p.unallocatedCents === 0, 'supplier payment must be fully allocated');
+          const fxAfter = (await getAccountBalances({}, tx))['4210']?.balance ?? 0;
+          assert(fxAfter - fxBefore === -MVR(180), `4210 delta ${fxAfter - fxBefore}, expected -18000`);
+          const apAfter = (await getAPBySupplier(tx)).find((a) => a.id === supplier.id)?.balanceCents ?? 0;
+          // scenario 5 left an unrelated MVR 250 credit with this same test supplier
+          assert(apAfter === MVR(250), `USD payable must be cleared; only the scenario-5 MVR 250 credit may remain (got ${apAfter})`);
+          const tb = await getTrialBalance({}, tx);
+          assert(tb.balanced, 'TB out of balance after USD supplier payment');
+          return `USD 1,000 gear bought on credit @15.42 (MVR 15,420.00), paid @15.60 (MVR 15,600.00) → realized FX loss MVR 180.00; AP cleared.`;
+        });
+
+        // ================= 21. USD bank revaluation (reverse-previous pattern) =================
+        await run('Unrealized FX revaluation of USD bank', async () => {
+          // USD bank: received USD 5,000 @15.42 and USD 2,000 @15.60, paid USD 1,000 @15.60
+          // book value = 77,100 + 31,200 − 15,600 = MVR 92,700; USD holding = 6,000
+          const balBefore = (await getAccountBalances({}, tx))['1189']?.balance ?? 0;
+          assert(balBefore === MVR(92700), `USD bank book ${balBefore}, expected 9270000`);
+          const r1 = await revalueBankAccountTx(tx, testUsdBank.id, 'self-test');
+          // current rate = 15.50 (2026-06-01 fixture): 6,000 × 15.50 = 93,000 → gain 300
+          assert(r1.deltaCents === MVR(300), `reval delta ${r1.deltaCents}, expected 30000`);
+          const balMid = (await getAccountBalances({}, tx))['1189']?.balance ?? 0;
+          assert(balMid === MVR(93000), `USD bank after reval ${balMid}, expected 9300000`);
+          const ufxMid = (await getAccountBalances({}, tx))['4211']?.balance ?? 0;
+          assert(ufxMid === MVR(300), 'unrealized FX account must hold the gain');
+          // rate unchanged → revalue again: previous reval reversed, delta recomputes to the same 300
+          const r2 = await revalueBankAccountTx(tx, testUsdBank.id, 'self-test');
+          assert(r2.deltaCents === MVR(300), `second reval delta ${r2.deltaCents}, expected 30000 (reverse-previous)`);
+          const ufxAfter = (await getAccountBalances({}, tx))['4211']?.balance ?? 0;
+          assert(ufxAfter === MVR(300), `4211 after second reval ${ufxAfter}, expected 30000 — reverse-previous must not stack gains`);
+          const bs = await getBalanceSheet(new Date(), tx);
+          assert(bs.check === 0, 'balance sheet equation broken by revaluation');
+          return `USD 6,000 holding (book MVR 92,700.00) revalued to 15.50: +MVR 300.00 unrealized; re-running reverses the previous reval first (never stacks); A = L + E holds.`;
+        });
+
+        // ================= 22. exchange-rate lookup semantics =================
+        await run('Exchange-rate lookup & missing-rate guard', async () => {
+          const r1 = await rateOn(tx, new Date('2026-03-01'));
+          assert(r1 === 154200, `rate on 2026-03-01 must be 15.42 (latest <= date), got ${r1}`);
+          const r2 = await rateOn(tx, new Date('2026-05-02'));
+          assert(r2 === 156000, `rate on 2026-05-02 must be 15.60, got ${r2}`);
+          const r3 = await rateOn(tx, new Date('2025-12-31'));
+          assert(r3 === null, 'no rate exists before 2026-01-01');
+          let rejected = false;
+          try {
+            await resolveRate(tx, new Date('2025-06-01'), 'USD', null);
+          } catch {
+            rejected = true;
+          }
+          assert(rejected, 'USD entry before any recorded rate must be rejected with a clear error');
+          let entryRejected = false;
+          try {
+            await servicePost(ctx, 'INCOME', {
+              date: new Date('2025-06-01'), bankAccountId: testBank.id, amountCents: USD(100),
+              currency: 'USD', description: 'should fail — no rate',
+            });
+          } catch {
+            entryRejected = true;
+          }
+          assert(entryRejected, 'USD income with no rate on/before its date must be rejected');
+          return `Latest rate on or before the date wins (15.42 → 15.60); USD entries before the first rate are rejected with a clear message.`;
+        });
+
+        // ================= 23. 64-bit money (beyond the old 32-bit cap) =================
+        await run('64-bit money: amounts beyond MVR 21.47 million', async () => {
+          // MVR 30,000,000 = 3,000,000,000 cents — impossible under 32-bit Int
+          const BIG = 30_000_000_00;
+          await servicePost(ctx, 'CAPITAL_CONTRIBUTION', {
+            date: new Date('2026-07-01'), bankAccountId: testBank.id, amountCents: BIG, description: 'Test large capital injection',
+          });
+          const exp = await servicePost(ctx, 'EXPENSE', {
+            date: new Date('2026-07-02'), amountCents: 25_000_000_00, expenseAccountId: '5070',
+            bankAccountId: testBank.id, description: 'Test large vessel refit',
+          });
+          void exp;
+          // the raw journal line must hold the exact 64-bit value
+          const bigLine = await tx.journalLine.findFirstOrThrow({
+            where: { memo: 'Funds in Test Bank' },
+            orderBy: { debitCents: 'desc' },
+          });
+          assert(bigLine.debitCents === BigInt(BIG), `journal line stored ${bigLine.debitCents.toString()}, expected ${BIG}`);
+          const bankBal = (await getAccountBalances({}, tx))['1199']?.balance ?? 0;
+          // every testBank flow across the suite, in order: +5,000 capital,
+          // +100 income, +6,000 loan, −1,060 loan repayment, +2,000 settlement,
+          // −12,000 purchases, −1,200 asset, −100 reversal, −6,000 stock purchase,
+          // +30,000,000 capital, −25,000,000 refit
+          const expectedBank = 5000 + 100 + 6000 - 1000 - 60 + 2000 - 5000 - 7000 - 1200 - 100 - 6000 + 30_000_000 - 25_000_000;
+          assert(bankBal === MVR(expectedBank), `test bank balance ${bankBal / 100}, expected ${expectedBank}`);
+          const tb = await getTrialBalance({}, tx);
+          assert(tb.balanced, 'TB out of balance with 64-bit amounts');
+          const bs = await getBalanceSheet(new Date(), tx);
+          assert(bs.check === 0, 'balance sheet equation failed with 64-bit amounts');
+          const is = await getIncomeStatement({ from: new Date('2026-01-01'), to: new Date('2026-12-31') }, {}, tx);
+          const refit = is.expenses.find((e) => e.code === '5070')?.amount ?? 0;
+          assert(refit === 25_000_000_00, 'the MVR 25M refit must appear in the P&L exactly');
+          return `MVR 30,000,000.00 contribution and MVR 25,000,000.00 refit posted and stored exactly (64-bit); TB and A = L + E hold; P&L shows the refit.`;
         });
 
         // final global integrity: trial balance & balance sheet after everything

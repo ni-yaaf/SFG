@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { submitEntry } from '@/server/posting/dispatch';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/sales — posted + draft sales with lines, customer names, invoice links
 export const GET = guard(async (req: NextRequest) => {
@@ -30,7 +31,7 @@ export const GET = guard(async (req: NextRequest) => {
       return {
         ...s,
         customerName: custById.get(s.customerId)?.name ?? '?',
-        openCents: Math.max(s.onCreditCents - s.allocatedCents, 0),
+        openCents: Math.max(n(s.onCreditCents) - n(s.allocatedCents), 0),
         invoice: s.invoiceId ? invById.get(s.invoiceId) : null,
         txRef: tx?.ref ?? null,
         txStatus: tx?.status ?? null,

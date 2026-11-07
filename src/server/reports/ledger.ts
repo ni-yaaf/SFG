@@ -1,9 +1,12 @@
 import { db } from '@/lib/db';
 import type { Prisma } from '@prisma/client';
+import { n } from '@/lib/bigmoney';
 
 // SFG — ledger-derived reporting. Everything is computed from POSTED journal
 // lines. All functions accept an optional client so the self-test suite can
 // run them inside a rolled-back transaction.
+// Journal lines are read through toNumLines() so every downstream computation
+// works in plain JS numbers (money columns are 64-bit BigInt in the database).
 
 type Client = Prisma.TransactionClient | typeof db;
 
@@ -12,8 +15,61 @@ export interface LedgerFilter {
   to?: Date;
 }
 
-async function postedEntries(client: Client, f: LedgerFilter) {
-  return client.journalEntry.findMany({
+interface NumLine {
+  id: string;
+  entryId: string;
+  accountId: string;
+  debitCents: number;
+  creditCents: number;
+  currency: string;
+  fcCents: number | null;
+  fxRateBp: number | null;
+  partyType: string | null;
+  partyId: string | null;
+  bankAccountId: string | null;
+  loanId: string | null;
+  shipmentId: string | null;
+  tripId: string | null;
+  saleId: string | null;
+  invoiceId: string | null;
+  assetId: string | null;
+  speciesId: string | null;
+  recurringId: string | null;
+  memo: string;
+}
+
+interface NumEntry {
+  id: string;
+  ref: string;
+  date: Date;
+  memo: string;
+  status: string;
+  divisionId: string | null;
+  divisionScope: string;
+  sourceModule: string;
+  sourceType: string;
+  sourceId: string | null;
+  isDemo: boolean;
+  lines: NumLine[];
+}
+
+type RawLine = Prisma.JournalLineGetPayload<Record<string, never>>;
+
+function toNumLine(l: RawLine): NumLine {
+  return {
+    ...l,
+    debitCents: n(l.debitCents),
+    creditCents: n(l.creditCents),
+    fcCents: l.fcCents == null ? null : n(l.fcCents),
+  };
+}
+
+function toNumEntry<T extends { lines: RawLine[] }>(e: T): Omit<T, 'lines'> & { lines: NumLine[] } {
+  return { ...e, lines: e.lines.map(toNumLine) };
+}
+
+async function postedEntries(client: Client, f: LedgerFilter): Promise<NumEntry[]> {
+  const entries = await client.journalEntry.findMany({
     where: {
       status: 'POSTED',
       date: { gte: f.from, lte: f.to },
@@ -21,6 +77,7 @@ async function postedEntries(client: Client, f: LedgerFilter) {
     include: { lines: true },
     orderBy: { date: 'asc' } as never,
   });
+  return entries.map(toNumEntry);
 }
 
 export interface TrialBalanceRow {
@@ -108,7 +165,7 @@ export async function getGeneralLedger(accountId: string, f: LedgerFilter = {}, 
     });
     for (const e of prior) {
       for (const l of e.lines) {
-        opening += isDebitNormal ? l.debitCents - l.creditCents : l.creditCents - l.debitCents;
+        opening += isDebitNormal ? n(l.debitCents) - n(l.creditCents) : n(l.creditCents) - n(l.debitCents);
       }
     }
   }
@@ -144,7 +201,7 @@ export interface PartyBalance {
 export async function getARByCustomer(client: Client = db): Promise<PartyBalance[]> {
   const arAccounts = await client.account.findMany({ where: { category: 'AR' } });
   const arIds = new Set(arAccounts.map((a) => a.id));
-  const entries = await client.journalEntry.findMany({ where: { status: 'POSTED' }, include: { lines: true } });
+  const entries = await postedEntries(client, {});
   const customers = await client.customer.findMany();
   const byId = new Map(customers.map((c) => [c.id, c]));
   const totals = new Map<string, number>();
@@ -165,7 +222,7 @@ export async function getARByCustomer(client: Client = db): Promise<PartyBalance
 export async function getAPBySupplier(client: Client = db): Promise<PartyBalance[]> {
   const apAccounts = await client.account.findMany({ where: { category: 'AP' } });
   const apIds = new Set(apAccounts.map((a) => a.id));
-  const entries = await client.journalEntry.findMany({ where: { status: 'POSTED' }, include: { lines: true } });
+  const entries = await postedEntries(client, {});
   const suppliers = await client.supplier.findMany();
   const byId = new Map(suppliers.map((s) => [s.id, s]));
   const totals = new Map<string, number>();
@@ -185,7 +242,7 @@ export async function getAPBySupplier(client: Client = db): Promise<PartyBalance
 
 // ---------- bank book ----------
 export async function getBankBook(bankAccountId: string, client: Client = db) {
-  const entries = await client.journalEntry.findMany({ where: { status: 'POSTED' }, include: { lines: true }, orderBy: { date: 'asc' } as never });
+  const entries = await postedEntries(client, {});
   let running = 0;
   const rows: { date: Date; ref: string; memo: string; inflow: number; outflow: number; balance: number; entryId: string; lineId: string }[] = [];
   for (const e of entries) {
@@ -225,10 +282,10 @@ export async function getInventoryValuation(client: Client = db): Promise<Specie
     const cur = state.get(m.speciesId) ?? { w: 0, v: 0 };
     if (m.direction === 'IN') {
       cur.w += m.weightG;
-      cur.v += m.totalCostCents;
+      cur.v += n(m.totalCostCents);
     } else {
       cur.w -= m.weightG;
-      cur.v -= m.totalCostCents;
+      cur.v -= n(m.totalCostCents);
     }
     state.set(m.speciesId, cur);
   }
@@ -251,7 +308,7 @@ export async function getInventoryValuation(client: Client = db): Promise<Specie
 export async function getConsignmentValue(client: Client = db): Promise<number> {
   const acc = await client.account.findFirst({ where: { category: 'CONSIGNMENT' } });
   if (!acc) return 0;
-  const entries = await client.journalEntry.findMany({ where: { status: 'POSTED' }, include: { lines: true } });
+  const entries = await postedEntries(client, {});
   let v = 0;
   for (const e of entries) for (const l of e.lines) if (l.accountId === acc.id) v += l.debitCents - l.creditCents;
   return v;
@@ -265,20 +322,28 @@ export async function getLoanBalances(client: Client = db) {
   const byLoan = new Map<string, { paidPrincipal: number; paidInterest: number }>();
   for (const p of payments) {
     const cur = byLoan.get(p.loanId) ?? { paidPrincipal: 0, paidInterest: 0 };
-    cur.paidPrincipal += p.principalCents;
-    cur.paidInterest += p.interestCents;
+    cur.paidPrincipal += n(p.principalCents);
+    cur.paidInterest += n(p.interestCents);
     byLoan.set(p.loanId, cur);
   }
   return loans.map((l) => {
     const paid = byLoan.get(l.id) ?? { paidPrincipal: 0, paidInterest: 0 };
     const inst = installments.filter((i) => i.loanId === l.id);
+    const principal = n(l.principalCents);
     return {
       ...l,
+      principalCents: principal,
       paidPrincipalCents: paid.paidPrincipal,
       paidInterestCents: paid.paidInterest,
-      remainingPrincipalCents: l.principalCents - paid.paidPrincipal,
-      remainingInterestCents: Math.max(inst.reduce((s, i) => s + i.interestCents, 0) - paid.paidInterest, 0),
-      installments: inst,
+      remainingPrincipalCents: principal - paid.paidPrincipal,
+      remainingInterestCents: Math.max(inst.reduce((s, i) => s + n(i.interestCents), 0) - paid.paidInterest, 0),
+      installments: inst.map((i) => ({
+        ...i,
+        principalCents: n(i.principalCents),
+        interestCents: n(i.interestCents),
+        paidPrincipalCents: n(i.paidPrincipalCents),
+        paidInterestCents: n(i.paidInterestCents),
+      })),
     };
   });
 }

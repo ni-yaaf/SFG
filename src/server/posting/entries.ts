@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { createPostedJournal, type LineSpec } from '../accounting/engine';
+import { currencySchema, fxRateSchema, resolveRate, fxToBaseNum } from '../accounting/fx';
 import {
   bankRef,
   createDraftTransaction,
@@ -19,7 +20,9 @@ import {
 export const incomeSchema = z.object({
   date: z.coerce.date(),
   bankAccountId: z.string().min(1, 'Select where the money was received.'),
-  amountCents: z.number().int().positive('Amount must be greater than zero.'),
+  amountCents: z.number().int().positive('Amount must be greater than zero.'), // in `currency`
+  currency: currencySchema,
+  fxRateBp: fxRateSchema,
   incomeAccountId: z.string().optional(),
   description: z.string().default(''),
   externalRef: z.string().optional().nullable(),
@@ -30,6 +33,13 @@ export const incomeSchema = z.object({
 export async function postIncome(ctx: PostCtx, p: z.infer<typeof incomeSchema>, existingTxId?: string) {
   const accounts = await loadAccounts(ctx);
   const bank = await bankRef(ctx, p.bankAccountId);
+  const fx = await resolveRate(ctx.tx, p.date, p.currency, p.fxRateBp);
+  const currency = fx.currency;
+  const isUsd = fx.currency === 'USD';
+  const rateBp = isUsd ? fx.rateBp : 0;
+  const baseCents = isUsd ? fxToBaseNum(p.amountCents, fx.rateBp) : p.amountCents;
+  const fcCents = isUsd ? p.amountCents : null;
+  const fcMeta = isUsd ? { currency: 'USD' as const, fcCents: p.amountCents, fxRateBp: fx.rateBp } : {};
   const income =
     p.incomeAccountId && accounts.byCode[p.incomeAccountId]
       ? accounts.byCode[p.incomeAccountId]
@@ -43,16 +53,19 @@ export async function postIncome(ctx: PostCtx, p: z.infer<typeof incomeSchema>, 
     sourceModule: 'DAILY_ENTRY',
     sourceType: 'INCOME',
     lines: [
-      { accountId: bank!.glAccountId, debit: p.amountCents, bankAccountId: bank!.id, memo: 'Received in ' + bank!.name },
-      { accountId: income.id, credit: p.amountCents, memo: income.name },
+      { accountId: bank!.glAccountId, debit: baseCents, bankAccountId: bank!.id, memo: 'Received in ' + bank!.name, ...fcMeta },
+      { accountId: income.id, credit: baseCents, memo: income.name, ...fcMeta },
     ],
     isDemo: ctx.isDemo,
   });
   return finalizeTransaction(ctx, existingTxId, {
     date: p.date,
     type: 'INCOME',
-    amountCents: p.amountCents,
-    description: memo + (income.code !== '4100' ? ` (${income.name})` : ''),
+    amountCents: baseCents,
+    currency,
+    fcAmountCents: fcCents,
+    fxRateBp: isUsd ? rateBp : null,
+    description: memo + (income.code !== '4100' ? ` (${income.name})` : '') + (isUsd ? ` (USD ${(fcCents! / 100).toFixed(2)} @ ${(rateBp / 10000).toFixed(4)})` : ''),
     method: bank!.name,
     bankAccountId: bank!.id,
     divisionId: p.divisionId ?? null,
@@ -66,11 +79,13 @@ export async function postIncome(ctx: PostCtx, p: z.infer<typeof incomeSchema>, 
 
 export const expenseSchema = z.object({
   date: z.coerce.date(),
-  amountCents: z.number().int().positive('Amount must be greater than zero.'),
+  amountCents: z.number().int().positive('Amount must be greater than zero.'), // in `currency`
+  currency: currencySchema,
+  fxRateBp: fxRateSchema,
   expenseAccountId: z.string().min(1, 'Choose an expense category.'),
   bankAccountId: z.string().optional().nullable(),
   supplierId: z.string().optional().nullable(),
-  paidNowCents: z.number().int().min(0).optional(),
+  paidNowCents: z.number().int().min(0).optional(), // in `currency`
   description: z.string().default(''),
   externalRef: z.string().optional().nullable(),
   divisionId: z.string().optional().nullable(),
@@ -81,18 +96,26 @@ export async function postExpense(ctx: PostCtx, p: z.infer<typeof expenseSchema>
   const accounts = await loadAccounts(ctx);
   const expense = accounts.byCode[p.expenseAccountId] ?? accounts.byCategory['EXPENSE']?.find((a) => a.id === p.expenseAccountId);
   if (!expense || expense.type !== 'EXPENSE') throw new PostingError('Choose a valid expense category.');
+  const fx = await resolveRate(ctx.tx, p.date, p.currency, p.fxRateBp);
+  const currency = fx.currency;
+  const isUsd = fx.currency === 'USD';
+  const rateBp = isUsd ? fx.rateBp : 0;
+  const baseCents = isUsd ? fxToBaseNum(p.amountCents, fx.rateBp) : p.amountCents;
+  const fcCents = isUsd ? p.amountCents : null;
+  const fcMeta = isUsd ? { currency: 'USD' as const, fcCents: p.amountCents, fxRateBp: fx.rateBp } : {};
+  const paidNowFc = !p.bankAccountId ? 0 : Math.min(p.paidNowCents ?? p.amountCents, p.amountCents);
   const onCredit = !p.bankAccountId;
-  const paidNow = onCredit ? 0 : Math.min(p.paidNowCents ?? p.amountCents, p.amountCents);
-  const creditPart = p.amountCents - paidNow;
-  if (!onCredit && paidNow < p.amountCents && !p.supplierId) {
+  const paidNow = currency === 'USD' ? fxToBaseNum(paidNowFc, fx.rateBp) : paidNowFc;
+  const creditPart = baseCents - paidNow;
+  if (!onCredit && paidNow < baseCents && !p.supplierId) {
     throw new PostingError('A part-payment on credit needs a supplier for the outstanding balance.');
   }
   if (onCredit && !p.supplierId) throw new PostingError('Record on credit requires a supplier.');
   const bank = await bankRef(ctx, p.bankAccountId, !onCredit);
   const ap = oneByCategory(accounts, 'AP', 'Accounts payable');
-  const lines: LineSpec[] = [{ accountId: expense.id, debit: p.amountCents, memo: expense.name }];
+  const lines: LineSpec[] = [{ accountId: expense.id, debit: baseCents, memo: expense.name, ...fcMeta }];
   if (paidNow > 0 && bank) {
-    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name });
+    lines.push({ accountId: bank!.glAccountId, credit: paidNow, bankAccountId: bank!.id, memo: 'Paid from ' + bank!.name, ...fcMeta });
   }
   if (creditPart > 0) {
     lines.push({
@@ -101,6 +124,7 @@ export async function postExpense(ctx: PostCtx, p: z.infer<typeof expenseSchema>
       partyType: 'SUPPLIER',
       partyId: p.supplierId!,
       memo: 'On credit',
+      ...fcMeta,
     });
   }
   const memo = p.description || expense.name;
@@ -118,8 +142,11 @@ export async function postExpense(ctx: PostCtx, p: z.infer<typeof expenseSchema>
   return finalizeTransaction(ctx, existingTxId, {
     date: p.date,
     type: 'EXPENSE',
-    amountCents: p.amountCents,
-    description: memo,
+    amountCents: baseCents,
+    currency,
+    fcAmountCents: fcCents,
+    fxRateBp: isUsd ? rateBp : null,
+    description: memo + (isUsd ? ` (USD ${(fcCents! / 100).toFixed(2)} @ ${(rateBp / 10000).toFixed(4)})` : ''),
     method,
     bankAccountId: bank?.id ?? null,
     divisionId: p.divisionId ?? null,

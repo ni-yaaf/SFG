@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/invoices — with customer names and open amounts
 export const GET = guard(async () => {
@@ -19,7 +20,7 @@ export const GET = guard(async () => {
     return {
       ...i,
       customerName: custById.get(i.customerId)?.name ?? '?',
-      openCents: Math.max(i.totalCents - i.paidCents, 0),
+      openCents: Math.max(n(i.totalCents) - n(i.paidCents), 0),
       saleNo: sale?.saleNo ?? null,
       lines: saleLines.map((l) => ({ ...l, speciesName: spById.get(l.speciesId)?.name ?? '?' })),
     };
@@ -29,7 +30,7 @@ export const GET = guard(async () => {
     totals: {
       issued: rows.filter((r) => r.status !== 'VOID' && r.status !== 'DRAFT').length,
       unpaid: rows.filter((r) => r.status === 'ISSUED' || r.status === 'PARTIAL').length,
-      openCents: rows.filter((r) => r.status !== 'VOID').reduce((s, r) => s + Math.max(r.totalCents - r.paidCents, 0), 0),
+      openCents: rows.filter((r) => r.status !== 'VOID').reduce((s, r) => s + Math.max(n(r.totalCents) - n(r.paidCents), 0), 0),
     },
   });
 });
@@ -53,7 +54,7 @@ export const POST = guard(async (req: NextRequest, { session }) => {
         customerId: sale.customerId,
         date: sale.date,
         dueDate: body?.dueDate ? new Date(body.dueDate) : sale.dueDate,
-        status: sale.onCreditCents === 0 ? 'PAID' : sale.receivedCents > 0 ? 'PARTIAL' : 'ISSUED',
+        status: n(sale.onCreditCents) === 0 ? 'PAID' : n(sale.receivedCents) > 0 ? 'PARTIAL' : 'ISSUED',
         subtotalCents: sale.subtotalCents,
         discountCents: sale.discountCents,
         totalCents: sale.totalCents,

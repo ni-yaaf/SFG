@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { downloadXlsx, useApi } from '@/lib/api-client';
 import { EmptyState, InlineSpinner, Money, SectionCard } from '@/components/shared';
 import { fmtDate, resolvePreset } from '@/lib/dates';
@@ -42,6 +43,13 @@ export function StatementsModule() {
   const { data: loansR } = useApi<{ rows: { loanNo: string; direction: string; counterparty: string; principalCents: number; paidPrincipalCents: number; remainingPrincipalCents: number; remainingInterestCents: number; status: string; installments: unknown[] }[] }>(tab === 'loans' ? `/api/statements?type=loans&preset=${preset}` : null, [tab, preset]);
   const { data: invR } = useApi<{ valuation: { speciesId: string; name: string; weightG: number; valueCents: number; avgCentsPerKg: number }[] }>(tab === 'inventory' ? `/api/statements?type=inventory&preset=${preset}` : null, [tab, preset]);
   const { data: assetsR } = useApi<{ rows: { id: string; name: string; costCents: number; accumDepCents: number; bookValueCents: number; status: string }[] }>(tab === 'assets' ? `/api/statements?type=assets&preset=${preset}` : null, [tab, preset]);
+  const { data: fxPos, refresh: refreshFx } = useApi<{
+    rateBp: number | null;
+    banks: { bankAccountId: string; name: string; fcBalanceCents: number; bookBalanceCents: number; currentRateBp: number | null; currentMvrCents: number; unrealizedCents: number; lastEvalRef: string | null }[];
+    receivables: { customerId: string; customerName: string; fcCents: number; bookCents: number }[];
+    payables: { supplierId: string; supplierName: string; fcCents: number; bookCents: number }[];
+    totals: { fcAssetsCents: number; fcLiabilitiesCents: number; unrealizedCents: number };
+  }>(tab === 'fx' ? '/api/fx?view=position' : null, [tab]);
 
   const presetObj = resolvePreset(preset)!;
   const exportKind: Record<string, string> = {
@@ -77,6 +85,7 @@ export function StatementsModule() {
             {[
               ['income', 'Income'], ['balance', 'Balance sheet'], ['cash-flow', 'Cash flow'], ['equity', 'Equity'],
               ['ar', 'Receivables'], ['ap', 'Payables'], ['loans', 'Loans'], ['inventory', 'Inventory'], ['assets', 'Assets'],
+              ['fx', 'FX position'],
             ].map(([v, l]) => (
               <TabsTrigger key={v} value={v} className="text-xs">{l}</TabsTrigger>
             ))}
@@ -304,6 +313,85 @@ export function StatementsModule() {
                   ))}
                 </tbody>
               </table>
+            )}
+          </TabsContent>
+
+          <TabsContent value="fx" className="pt-3 space-y-3">
+            {!fxPos ? <InlineSpinner /> : (
+              <div className="space-y-3 text-sm">
+                <p className="text-xs text-muted-foreground">
+                  Latest USD rate: {fxPos.rateBp ? `${(fxPos.rateBp / 10000).toFixed(4)} MVR per USD` : 'none recorded (Settings → Exchange rates)'}.
+                  Realized FX gains/losses post automatically when USD receivables/payables are settled; USD bank accounts can be revalued below (account 4211, reverse-previous).
+                </p>
+                <div>
+                  <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">USD bank accounts</p>
+                  {fxPos.banks.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No USD accounts. Create one in Banking (currency: USD).</p>
+                  ) : (
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b text-left text-muted-foreground">
+                          <th className="p-2 font-medium">Account</th>
+                          <th className="p-2 text-right font-medium">USD held</th>
+                          <th className="p-2 text-right font-medium">Book (MVR)</th>
+                          <th className="p-2 text-right font-medium">At latest rate</th>
+                          <th className="p-2 text-right font-medium">Unrealized</th>
+                          <th className="p-2 font-medium"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fxPos.banks.map((b) => (
+                          <tr key={b.bankAccountId} className="border-b">
+                            <td className="p-2">{b.name}{b.lastEvalRef ? <span className="ml-1 text-[10px] text-muted-foreground">(last eval {b.lastEvalRef})</span> : null}</td>
+                            <td className="p-2 text-right tabular">${(b.fcBalanceCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                            <td className="p-2 text-right tabular">{fmtMVR(b.bookBalanceCents)}</td>
+                            <td className="p-2 text-right tabular">{fmtMVR(b.currentMvrCents)}</td>
+                            <td className={`p-2 text-right tabular font-semibold ${b.unrealizedCents < 0 ? 'text-destructive' : 'text-[color:var(--olive)]'}`}>{fmtMVR(b.unrealizedCents, { sign: true })}</td>
+                            <td className="p-2 text-right">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={async () => {
+                                  try {
+                                    const res = await (await import('@/lib/api-client')).api.post<{ journalRef: string | null; deltaCents: number; note?: string }>('/api/fx', { action: 'revalue', bankAccountId: b.bankAccountId });
+                                    if (res.journalRef) toast.success(`Revaluation ${res.journalRef} posted (${fmtMVR(res.deltaCents, { sign: true })}).`);
+                                    else toast.info(res.note ?? 'Book value already matches the current rate.');
+                                    void refreshFx();
+                                  } catch (e) {
+                                    toast.error(e instanceof Error ? e.message : 'Revaluation failed.');
+                                  }
+                                }}
+                              >
+                                Revalue
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Open USD receivables</p>
+                    {fxPos.receivables.length === 0 ? <p className="text-xs text-muted-foreground">None open.</p> : fxPos.receivables.map((r) => (
+                      <p key={r.customerId} className="flex justify-between text-xs">
+                        <span>${(r.fcCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })} — {r.customerName}</span>
+                        <span className="tabular text-muted-foreground">book {fmtMVR(r.bookCents)}</span>
+                      </p>
+                    ))}
+                  </div>
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Open USD payables</p>
+                    {fxPos.payables.length === 0 ? <p className="text-xs text-muted-foreground">None open.</p> : fxPos.payables.map((p) => (
+                      <p key={p.supplierId} className="flex justify-between text-xs">
+                        <span>${(p.fcCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })} — {p.supplierName}</span>
+                        <span className="tabular text-muted-foreground">book {fmtMVR(p.bookCents)}</span>
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              </div>
             )}
           </TabsContent>
         </Tabs>

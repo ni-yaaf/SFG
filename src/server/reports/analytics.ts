@@ -1,6 +1,7 @@
 import { db } from '@/lib/db';
 import { getAccountBalances, getARByCustomer, getAPBySupplier, getInventoryValuation, getLoanBalances } from './ledger';
 import { getBalanceSheet, getIncomeStatement, type Period } from './statements';
+import { n } from '@/lib/bigmoney';
 
 // SFG — analytics. Every metric returns `null` when the required inputs are
 // missing; the UI renders "N/A — insufficient data" in that case. No metric
@@ -88,7 +89,7 @@ export async function getAnalytics(p: Period): Promise<{ metrics: MetricRow[]; c
         horizon.setDate(horizon.getDate() + 90);
         const inst = await db.loanInstallment.findMany({ where: { status: { in: ['PENDING', 'PARTIAL', 'OVERDUE'] } } });
         const due = inst.filter((i) => i.dueDate <= horizon);
-        const total = due.reduce((s, i) => s + (i.principalCents - i.paidPrincipalCents) + (i.interestCents - i.paidInterestCents), 0);
+        const total = due.reduce((s, i) => s + (n(i.principalCents) - n(i.paidPrincipalCents)) + (n(i.interestCents) - n(i.paidInterestCents)), 0);
         return `MVR ${(total / 100).toFixed(2)}`;
       })(),
     },
@@ -97,7 +98,7 @@ export async function getAnalytics(p: Period): Promise<{ metrics: MetricRow[]; c
   // operations metrics
   const trips = await db.fishingTrip.findMany({ where: { status: 'POSTED' } });
   const tripCatchWeights = trips.reduce((s, t) => s + t.totalWeightG, 0);
-  const tripCosts = trips.reduce((s, t) => s + t.fuelCents + t.otherCents, 0);
+  const tripCosts = trips.reduce((s, t) => s + n(t.fuelCents) + n(t.otherCents), 0);
   const profitBySpeciesMap = new Map<string, { revenue: number; cost: number }>();
   const saleLines = await db.saleLine.findMany();
   const sales = await db.sale.findMany({ where: { status: 'POSTED' } });
@@ -110,7 +111,7 @@ export async function getAnalytics(p: Period): Promise<{ metrics: MetricRow[]; c
     if (!sale || sale.status !== 'POSTED') continue;
     const key = speciesById.get(sl.speciesId) ?? sl.speciesId;
     const cur = profitBySpeciesMap.get(key) ?? { revenue: 0, cost: 0 };
-    cur.revenue += sl.lineTotalCents;
+    cur.revenue += n(sl.lineTotalCents);
     profitBySpeciesMap.set(key, cur);
   }
   // cost by species from the COGS moves recorded at sale time
@@ -118,7 +119,7 @@ export async function getAnalytics(p: Period): Promise<{ metrics: MetricRow[]; c
   for (const m of moves) {
     if (m.refType === 'SALE') {
       const key = speciesById.get(m.speciesId) ?? m.speciesId;
-      bySpeciesCost.set(key, (bySpeciesCost.get(key) ?? 0) + m.totalCostCents);
+      bySpeciesCost.set(key, (bySpeciesCost.get(key) ?? 0) + n(m.totalCostCents));
     }
   }
   const speciesRows = [...profitBySpeciesMap.keys()].map((k) => {
@@ -127,7 +128,7 @@ export async function getAnalytics(p: Period): Promise<{ metrics: MetricRow[]; c
     return { species: k, revenue: rev, cost, profit: rev - cost };
   }).sort((a, b) => b.profit - a.profit);
 
-  const totalCogsSales = moves.filter((m) => m.refType === 'SALE').reduce((s, m) => s + m.totalCostCents, 0);
+  const totalCogsSales = moves.filter((m) => m.refType === 'SALE').reduce((s, m) => s + n(m.totalCostCents), 0);
 
   const spoilG = moves.filter((m) => m.direction === 'SPOIL').reduce((s, m) => s + m.weightG, 0);
   const inG = moves.filter((m) => m.direction === 'IN').reduce((s, m) => s + m.weightG, 0);
@@ -138,9 +139,9 @@ export async function getAnalytics(p: Period): Promise<{ metrics: MetricRow[]; c
   const settled = shipments.filter((s) => s.status === 'SETTLED');
   const agentPerf = settled.length
     ? {
-        expected: settled.reduce((s, x) => s + x.expectedCents, 0),
-        actual: settled.reduce((s, x) => s + (x.actualCents ?? 0), 0),
-        outstanding: settled.reduce((s, x) => s + x.outstandingCents, 0),
+        expected: settled.reduce((s, x) => s + n(x.expectedCents), 0),
+        actual: settled.reduce((s, x) => s + n(x.actualCents ?? 0), 0),
+        outstanding: settled.reduce((s, x) => s + n(x.outstandingCents), 0),
       }
     : null;
 

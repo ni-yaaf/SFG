@@ -5,6 +5,7 @@ import { getTrialBalance, getGeneralLedger, getARByCustomer, getAPBySupplier, ge
 import { getBalanceSheet, getCashFlow, getEquityStatement, getIncomeStatement } from '@/server/reports/statements';
 import { resolvePreset } from '@/lib/dates';
 import ExcelJS from 'exceljs';
+import { n } from '@/lib/bigmoney';
 
 // POST /api/export/xlsx — server-generated Excel workbooks for statements.
 // body: { kind: 'trial-balance'|'income'|'balance-sheet'|'cash-flow'|'equity'|'ar'|'ap'|'loans'|'inventory'|'gl'|'transactions', preset?, accountId?, from?, to? }
@@ -48,7 +49,7 @@ export const POST = guard(async (req: NextRequest) => {
       const rows = await db.transaction.findMany({ where: { date: { gte: from, lte: to } }, orderBy: { date: 'asc' } });
       header('Transaction register', ['Date', 'Ref', 'Type', 'Description', 'Method', 'Amount (MVR)', 'Status']);
       for (const t of rows) {
-        ws.addRow([t.date.toISOString().slice(0, 10), t.ref, t.type, t.description, t.method ?? '', money(t.amountCents), t.status]);
+        ws.addRow([t.date.toISOString().slice(0, 10), t.ref, t.type, t.description, t.method ?? '', money(n(t.amountCents)), t.status]);
       }
       break;
     }

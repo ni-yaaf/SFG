@@ -39,6 +39,8 @@ export const COA: { code: string; name: string; type: string; category: string }
   { code: '4020', name: 'Wholesale Fish Sales', type: 'REVENUE', category: 'REVENUE' },
   { code: '4100', name: 'Other Operating Revenue', type: 'REVENUE', category: 'REVENUE' },
   { code: '4200', name: 'Other Income (incl. Interest)', type: 'REVENUE', category: 'OTHER_INCOME' },
+  { code: '4210', name: 'Realized FX Gain/(Loss)', type: 'REVENUE', category: 'OTHER_INCOME' },
+  { code: '4211', name: 'Unrealized FX Gain/(Loss)', type: 'REVENUE', category: 'OTHER_INCOME' },
   // EXPENSES
   { code: '4500', name: 'Cost of Fish Sold', type: 'EXPENSE', category: 'COGS' },
   { code: '5000', name: 'Fuel', type: 'EXPENSE', category: 'EXPENSE' },
@@ -63,6 +65,23 @@ export async function seedCoa(tx: Prisma.TransactionClient, isDemo = false): Pro
     await tx.account.create({
       data: { code: a.code, name: a.name, type: a.type, category: a.category, isSystem: true, isDemo },
     });
+  }
+}
+
+/**
+ * Idempotent: add any system accounts that are missing from an existing
+ * database (e.g. the FX accounts introduced after the first setup) without
+ * touching accounts the user created. Called lazily from the FX endpoints
+ * and the self-test so older databases keep working.
+ */
+export async function ensureSystemAccounts(client: { account: { findUnique: (a: { where: { code: string } }) => Promise<{ id: string } | null>; create: (a: { data: { code: string; name: string; type: string; category: string; isSystem: boolean } }) => Promise<unknown> } }) {
+  for (const a of COA) {
+    const existing = await client.account.findUnique({ where: { code: a.code } });
+    if (!existing) {
+      await client.account.create({
+        data: { code: a.code, name: a.name, type: a.type, category: a.category, isSystem: true },
+      });
+    }
   }
 }
 

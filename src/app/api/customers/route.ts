@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { getARByCustomer } from '@/server/reports/ledger';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/customers — list + live AR balances
 // POST /api/customers — create
@@ -11,7 +12,7 @@ export const GET = guard(async () => {
   const arById = new Map(ar.map((a) => [a.id, a.balanceCents]));
   const shipmentsOutstanding = new Map<string, number>();
   for (const s of await db.shipment.findMany({ where: { status: 'SETTLED', outstandingCents: { gt: 0 } } })) {
-    shipmentsOutstanding.set(s.agentId, (shipmentsOutstanding.get(s.agentId) ?? 0) + s.outstandingCents);
+    shipmentsOutstanding.set(s.agentId, (shipmentsOutstanding.get(s.agentId) ?? 0) + n(s.outstandingCents));
   }
   return ok({
     rows: rows.map((c) => ({

@@ -1,5 +1,6 @@
 import { db } from '@/lib/db';
 import type { Prisma } from '@prisma/client';
+import { n } from '@/lib/bigmoney';
 import { getAccountBalances } from './ledger';
 
 // SFG — financial statements, all derived from posted journal entries.
@@ -52,8 +53,8 @@ async function flatLines(p: Period, client: Client = db): Promise<FlatLine[]> {
         category: a.category,
         divisionId: e.divisionId,
         divisionScope: e.divisionScope,
-        debit: l.debitCents,
-        credit: l.creditCents,
+        debit: n(l.debitCents),
+        credit: n(l.creditCents),
       });
     }
   }
@@ -126,7 +127,7 @@ export async function getIncomeStatement(p: Period, _opts: { compareWith?: Perio
     return { items, total };
   };
 
-  const rev = buildItem(['4000', '4010', '4020', '4100', '4200']);
+  const rev = buildItem(['4000', '4010', '4020', '4100', '4200', '4210', '4211']);
   const cogs = buildItem(['4500']);
   const exp = buildItem(['5000', '5010', '5020', '5030', '5040', '5050', '5060', '5070', '5080', '5090', '5100', '5110']);
 
@@ -296,7 +297,7 @@ export async function getCashFlow(p: Period, client: Client = db): Promise<CashF
   let opening = 0;
   for (const e of before) {
     for (const l of e.lines) {
-      if (l.bankAccountId) opening += l.debitCents - l.creditCents;
+      if (l.bankAccountId) opening += n(l.debitCents) - n(l.creditCents);
     }
   }
 
@@ -331,16 +332,16 @@ export async function getCashFlow(p: Period, client: Client = db): Promise<CashF
     const nonCash = e.lines.filter((l) => !l.bankAccountId);
     const onlyOwnAccounts = nonCash.length === 0 && cashLines.length === 2;
     if (onlyOwnAccounts) {
-      for (const l of cashLines) netChange += l.debitCents - l.creditCents;
+      for (const l of cashLines) netChange += n(l.debitCents) - n(l.creditCents);
       continue;
     }
     for (const cl of cashLines) {
-      const cashDelta = cl.debitCents - cl.creditCents;
+      const cashDelta = n(cl.debitCents) - n(cl.creditCents);
       netChange += cashDelta;
       if (nonCash.length === 0) continue;
       const weights = nonCash.map((nl) => {
         const a = byId.get(nl.accountId);
-        const amt = a && (a.type === 'ASSET' || a.type === 'EXPENSE') ? nl.debitCents - nl.creditCents : nl.creditCents - nl.debitCents;
+        const amt = a && (a.type === 'ASSET' || a.type === 'EXPENSE') ? n(nl.debitCents) - n(nl.creditCents) : n(nl.creditCents) - n(nl.debitCents);
         return Math.abs(amt);
       });
       const totalW = weights.reduce((s, w) => s + w, 0) || 1;
@@ -390,8 +391,8 @@ export async function getEquityStatement(p: Period, client: Client = db) {
     for (const l of e.lines) {
       const a = accById.get(l.accountId);
       if (!a || a.type !== 'EQUITY' || a.category === 'RETAINED') continue;
-      if (a.category === 'CAPITAL' || a.category === 'CONTRIBUTIONS' || a.category === 'OPENING_EQUITY') capitalIn += l.creditCents - l.debitCents;
-      if (a.category === 'DRAWINGS') drawings += l.debitCents - l.creditCents;
+      if (a.category === 'CAPITAL' || a.category === 'CONTRIBUTIONS' || a.category === 'OPENING_EQUITY') capitalIn += n(l.creditCents) - n(l.debitCents);
+      if (a.category === 'DRAWINGS') drawings += n(l.debitCents) - n(l.creditCents);
     }
   }
   const closingEquityAccounts = Object.values(after)

@@ -1,6 +1,15 @@
 // SFG Finance & Operations — data model
 // Conventions:
-//  - ALL money is stored as integer CENTS (MVR). Never floats.
+//  - ALL money is stored as integer CENTS (MVR), in 64-bit columns (BigInt).
+//    JS side converts at boundaries via src/lib/bigmoney.ts (n()/b()); safe
+//    integer range up to MVR ±90 trillion — far beyond any realistic figure.
+//    Never floats.
+//  - Foreign-currency (USD) support: base currency is ALWAYS MVR. Lines and
+//    records that originate in USD carry currency='USD', fcCents (amount in
+//    USD cents) and fxRateBp (MVR per 1 USD × 10,000) alongside their MVR
+//    book value, so the ledger stays single-currency and always balances.
+//    FX differences from settling monetary items post to 4210 (realized) /
+//    4211 (unrealized).
 //  - ALL weights are stored as integer GRAMS. Quantities (pieces) are integers.
 //  - Percentages/rates are stored as basis points (1% = 100 bp).
 //  - Type/status fields are String + validated by TypeScript unions / zod
@@ -30,33 +39,46 @@ model User {
   updatedAt    DateTime @updatedAt
 }
 
+model ExchangeRate {
+  // USD exchange history: MVR per 1 USD × 10,000 (15.4210 MVR/USD -> 154210).
+  // Lookup rule: latest rate with date <= transaction date.
+  id        String   @id @default(cuid())
+  date      DateTime
+  rateBp    Int
+  source    String   @default("MANUAL") // MANUAL | SYSTEM
+  isDemo    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([date])
+}
+
 model Settings {
-  id                  String   @id @default("main") // singleton
-  companyName         String   @default("Saimaa Family Group")
-  tradingName         String   @default("SFG")
-  address             String   @default("Velidhoo, Noonu Atoll, Maldives")
-  phone               String   @default("")
-  email               String   @default("")
-  registrationNo      String   @default("")
-  currencyCode        String   @default("MVR")
-  currencySymbol      String   @default("MVR")
-  fiscalYearStart     Int      @default(1) // month number, Jan-Dec convention
-  arOverdueDays       Int      @default(30)
-  lowStockKg          Int      @default(50) // grams -> stored as kg*1000 at runtime; this field is KG
-  storageCapMb        Int      @default(100)
-  notifyLoanDays      Int      @default(7)
-  notifyARDays        Int      @default(7)
-  notifyShipmentDays  Int      @default(7)
-  notifyRecurringDays Int      @default(3)
-  notifySupplierDays  Int      @default(7)
-  aiProvider          String   @default("glm") // 'glm' | 'gemini'
-  geminiApiKey        String   @default("")
-  geminiModel         String   @default("gemini-flash-latest")
-  theme               String   @default("dark")
-  demoLoaded          Boolean  @default(false)
-  backupReminderDays  Int      @default(7)
+  id                  String    @id @default("main") // singleton
+  companyName         String    @default("Saimaa Family Group")
+  tradingName         String    @default("SFG")
+  address             String    @default("Velidhoo, Noonu Atoll, Maldives")
+  phone               String    @default("")
+  email               String    @default("")
+  registrationNo      String    @default("")
+  currencyCode        String    @default("MVR")
+  currencySymbol      String    @default("MVR")
+  fiscalYearStart     Int       @default(1) // month number, Jan-Dec convention
+  arOverdueDays       Int       @default(30)
+  lowStockKg          Int       @default(50) // grams -> stored as kg*1000 at runtime; this field is KG
+  storageCapMb        Int       @default(100)
+  notifyLoanDays      Int       @default(7)
+  notifyARDays        Int       @default(7)
+  notifyShipmentDays  Int       @default(7)
+  notifyRecurringDays Int       @default(3)
+  notifySupplierDays  Int       @default(7)
+  aiProvider          String    @default("glm") // 'glm' | 'gemini'
+  geminiApiKey        String    @default("")
+  geminiModel         String    @default("gemini-flash-latest")
+  theme               String    @default("dark")
+  demoLoaded          Boolean   @default(false)
+  backupReminderDays  Int       @default(7)
   lastBackupAt        DateTime?
-  updatedAt           DateTime @updatedAt
+  updatedAt           DateTime  @updatedAt
 }
 
 model Counter {
@@ -66,14 +88,14 @@ model Counter {
 }
 
 model AuditLog {
-  id        String   @id @default(cuid())
-  ts        DateTime @default(now())
-  actor     String
-  action    String // CREATE | UPDATE | POST | REVERSE | DELETE | PURGE | RESTORE | BACKUP | LOGIN | SETUP | TEST
-  entity    String
-  entityId  String?
-  summary   String
-  isDemo    Boolean  @default(false)
+  id       String   @id @default(cuid())
+  ts       DateTime @default(now())
+  actor    String
+  action   String // CREATE | UPDATE | POST | REVERSE | DELETE | PURGE | RESTORE | BACKUP | LOGIN | SETUP | TEST
+  entity   String
+  entityId String?
+  summary  String
+  isDemo   Boolean  @default(false)
 }
 
 // ---------- Structure ----------
@@ -105,21 +127,21 @@ model Account {
 
 // ---------- Accounting core ----------
 model JournalEntry {
-  id            String   @id @default(cuid())
-  ref           String   @unique // JE-2026-00001
+  id            String    @id @default(cuid())
+  ref           String    @unique // JE-2026-00001
   date          DateTime
-  memo          String   @default("")
-  status        String   @default("DRAFT") // DRAFT | POSTED
+  memo          String    @default("")
+  status        String    @default("DRAFT") // DRAFT | POSTED
   divisionId    String?
-  divisionScope String   @default("DIVISION") // DIVISION | SHARED | HEAD_OFFICE
+  divisionScope String    @default("DIVISION") // DIVISION | SHARED | HEAD_OFFICE
   sourceModule  String // DAILY_ENTRY | SALES | FISHERY | INVENTORY | SHIPMENTS | LOANS | BANK | ASSETS | CAPITAL | ADJUSTMENT | RECURRING | OPENING
   sourceType    String // e.g. FISH_SALE
   sourceId      String?
   reversalOfId  String? // this entry reverses that entry
   reversedById  String? // that entry is reversed by this
   postedAt      DateTime?
-  createdAt     DateTime @default(now())
-  isDemo        Boolean  @default(false)
+  createdAt     DateTime  @default(now())
+  isDemo        Boolean   @default(false)
 
   lines JournalLine[]
 
@@ -132,8 +154,11 @@ model JournalLine {
   id            String  @id @default(cuid())
   entryId       String
   accountId     String
-  debitCents    Int     @default(0)
-  creditCents   Int     @default(0)
+  debitCents    BigInt  @default(0) // MVR book value (base currency)
+  creditCents   BigInt  @default(0)
+  currency      String  @default("MVR") // transaction currency of this line
+  fcCents       BigInt? // original foreign-currency amount (USD cents) when currency != MVR
+  fxRateBp      Int? // rate used: MVR per 1 USD × 10,000
   partyType     String? // CUSTOMER | SUPPLIER
   partyId       String?
   bankAccountId String?
@@ -159,40 +184,43 @@ model JournalLine {
 
 // ---------- Business transaction record ----------
 model Transaction {
-  id            String   @id @default(cuid())
-  ref           String   @unique // TX-2026-00001
-  date          DateTime
-  type          String // INCOME, EXPENSE, FISH_SALE, FISH_PURCHASE, FISHING_TRIP, SHIPMENT,
+  id             String    @id @default(cuid())
+  ref            String    @unique // TX-2026-00001
+  date           DateTime
+  type           String // INCOME, EXPENSE, FISH_SALE, FISH_PURCHASE, FISHING_TRIP, SHIPMENT,
   //           SHIPMENT_SETTLEMENT, CUSTOMER_PAYMENT, SUPPLIER_PAYMENT, LOAN_RECEIVED,
   //           LOAN_ISSUED, LOAN_REPAYMENT, BANK_DEPOSIT, BANK_WITHDRAWAL, TRANSFER,
   //           CAPITAL_CONTRIBUTION, OWNERS_WITHDRAWAL, BANK_CHARGE, BANK_INTEREST,
   //           ASSET_PURCHASE, DEPRECIATION, INVENTORY_SPOILAGE, INVENTORY_ADJUSTMENT,
   //           REVERSAL
-  amountCents   Int
-  method        String? // payment method label: account name or "Credit"
-  bankAccountId String?
-  divisionId    String?
-  divisionScope String   @default("DIVISION")
-  category      String? // expense/income account id
-  customerId    String?
-  supplierId    String?
-  loanId        String?
-  shipmentId    String?
-  tripId        String?
-  saleId        String?
-  invoiceId     String?
-  description   String   @default("")
-  externalRef   String? // user's own reference (invoice no, receipt no)
-  status        String   @default("DRAFT") // DRAFT | POSTED | REVERSED
-  payloadJson   String? // snapshot for DRAFT transactions; consumed at post time
+  amountCents    BigInt // MVR book value
+  currency       String    @default("MVR")
+  fcAmountCents  BigInt? // original amount in transaction currency cents
+  fxRateBp       Int? // MVR per 1 unit of currency × 10,000
+  method         String? // payment method label: account name or "Credit"
+  bankAccountId  String?
+  divisionId     String?
+  divisionScope  String    @default("DIVISION")
+  category       String? // expense/income account id
+  customerId     String?
+  supplierId     String?
+  loanId         String?
+  shipmentId     String?
+  tripId         String?
+  saleId         String?
+  invoiceId      String?
+  description    String    @default("")
+  externalRef    String? // user's own reference (invoice no, receipt no)
+  status         String    @default("DRAFT") // DRAFT | POSTED | REVERSED
+  payloadJson    String? // snapshot for DRAFT transactions; consumed at post time
   journalEntryId String?
-  reversalOfId  String? // reverses that transaction
-  reversedById  String? // reversed by that reversal transaction
-  requiresDoc   Boolean  @default(false)
-  postedAt      DateTime?
-  reversedAt    DateTime?
-  createdAt     DateTime @default(now())
-  isDemo        Boolean  @default(false)
+  reversalOfId   String? // reverses that transaction
+  reversedById   String? // reversed by that reversal transaction
+  requiresDoc    Boolean   @default(false)
+  postedAt       DateTime?
+  reversedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  isDemo         Boolean   @default(false)
 
   @@index([status, date])
   @@index([type])
@@ -230,11 +258,11 @@ model Supplier {
 
 // ---------- Fishery & inventory ----------
 model FishSpecies {
-  id        String   @id @default(cuid())
+  id        String  @id @default(cuid())
   name      String
-  localName String   @default("")
-  isActive  Boolean  @default(true)
-  isDemo    Boolean  @default(false)
+  localName String  @default("")
+  isActive  Boolean @default(true)
+  isDemo    Boolean @default(false)
 }
 
 model FishingTrip {
@@ -245,10 +273,10 @@ model FishingTrip {
   vessel         String
   assetId        String?
   crew           String    @default("")
-  fuelCents      Int       @default(0)
-  otherCents     Int       @default(0)
+  fuelCents      BigInt    @default(0)
+  otherCents     BigInt    @default(0)
   totalWeightG   Int       @default(0)
-  costPerKgCents Int       @default(0) // total cost / total kg at posting
+  costPerKgCents BigInt    @default(0) // total cost / total kg at posting
   durationHours  Int?
   notes          String    @default("")
   divisionId     String?
@@ -259,13 +287,13 @@ model FishingTrip {
 }
 
 model TripCatch {
-  id                String @id @default(cuid())
-  tripId            String
-  speciesId         String
-  weightG           Int
-  pieces            Int?
-  allocatedCostCents Int  @default(0)
-  isDemo            Boolean @default(false)
+  id                 String  @id @default(cuid())
+  tripId             String
+  speciesId          String
+  weightG            Int
+  pieces             Int?
+  allocatedCostCents BigInt  @default(0)
+  isDemo             Boolean @default(false)
 
   @@index([tripId])
 }
@@ -276,8 +304,8 @@ model InventoryMove {
   speciesId      String
   direction      String // IN | OUT | SPOIL | ADJUST
   weightG        Int
-  unitCostCents  Int // per kg: input cost for IN; weighted avg used for OUT/SPOIL
-  totalCostCents Int
+  unitCostCents  BigInt // per kg: input cost for IN; weighted avg used for OUT/SPOIL
+  totalCostCents BigInt
   refType        String // TRIP | PURCHASE | SALE | SHIPMENT | SPOILAGE | ADJUSTMENT | REVERSAL
   refId          String?
   memo           String   @default("")
@@ -289,64 +317,72 @@ model InventoryMove {
 
 // ---------- Sales ----------
 model Sale {
-  id             String    @id @default(cuid())
-  saleNo         String    @unique // SALE-2026-00001
-  date           DateTime
-  customerId     String
-  channel        String    @default("LOCAL") // LOCAL | WHOLESALE
-  tripId         String?
-  status         String    @default("DRAFT") // DRAFT | POSTED | REVERSED
-  subtotalCents  Int       @default(0)
-  discountCents  Int       @default(0)
-  totalCents     Int       @default(0)
-  receivedCents  Int       @default(0)
-  onCreditCents  Int       @default(0)
-  allocatedCents Int       @default(0) // paid back over time via customer payments
-  method         String?
-  bankAccountId  String?
-  dueDate        DateTime?
-  notes          String    @default("")
-  invoiceId      String?
-  journalEntryId String?
-  divisionId     String?
-  isDemo         Boolean   @default(false)
-  createdAt      DateTime  @default(now())
+  id               String    @id @default(cuid())
+  saleNo           String    @unique // SALE-2026-00001
+  date             DateTime
+  customerId       String
+  channel          String    @default("LOCAL") // LOCAL | WHOLESALE
+  tripId           String?
+  status           String    @default("DRAFT") // DRAFT | POSTED | REVERSED
+  subtotalCents    BigInt    @default(0)
+  discountCents    BigInt    @default(0)
+  totalCents       BigInt    @default(0) // MVR book value
+  receivedCents    BigInt    @default(0)
+  onCreditCents    BigInt    @default(0)
+  allocatedCents   BigInt    @default(0) // paid back over time via customer payments (MVR book)
+  currency         String    @default("MVR")
+  fxRateBp         Int? // booking rate when currency = USD
+  fcTotalCents     BigInt? // sale total in USD cents
+  fcOnCreditCents  BigInt? // credit part in USD cents
+  fcAllocatedCents BigInt? // USD credit settled so far
+  method           String?
+  bankAccountId    String?
+  dueDate          DateTime?
+  notes            String    @default("")
+  invoiceId        String?
+  journalEntryId   String?
+  divisionId       String?
+  isDemo           Boolean   @default(false)
+  createdAt        DateTime  @default(now())
 
   @@index([customerId, date])
   @@index([status])
 }
 
 model SaleLine {
-  id             String @id @default(cuid())
-  saleId         String
-  speciesId      String
-  pieces         Int?
-  weightG        Int
-  unitPriceCents Int // per kg
-  lineTotalCents Int
-  isDemo         Boolean @default(false)
+  id               String  @id @default(cuid())
+  saleId           String
+  speciesId        String
+  pieces           Int?
+  weightG          Int
+  unitPriceCents   BigInt // per kg, MVR book value
+  fcUnitPriceCents BigInt? // per kg in USD when the sale is USD
+  lineTotalCents   BigInt
+  isDemo           Boolean @default(false)
 
   @@index([saleId])
 }
 
 // ---------- Invoices ----------
 model Invoice {
-  id                String    @id @default(cuid())
-  invoiceNo         String    @unique // INV-2026-00001
-  saleId            String?
-  customerId        String
-  date              DateTime
-  dueDate           DateTime?
-  status            String    @default("DRAFT") // DRAFT | ISSUED | PARTIAL | PAID | VOID
-  subtotalCents     Int       @default(0)
-  discountCents     Int       @default(0)
-  totalCents        Int       @default(0)
-  paidCents         Int       @default(0) // updated only through real customer payments
-  notes             String    @default("")
-  paymentTerms      String    @default("Payment due within 30 days. Cash or bank transfer.")
-  isDemo            Boolean   @default(false)
-  createdAt         DateTime  @default(now())
-  issuedAt          DateTime?
+  id            String    @id @default(cuid())
+  invoiceNo     String    @unique // INV-2026-00001
+  saleId        String?
+  customerId    String
+  date          DateTime
+  dueDate       DateTime?
+  status        String    @default("DRAFT") // DRAFT | ISSUED | PARTIAL | PAID | VOID
+  subtotalCents BigInt    @default(0)
+  discountCents BigInt    @default(0)
+  totalCents    BigInt    @default(0) // MVR book value
+  paidCents     BigInt    @default(0) // updated only through real customer payments
+  currency      String    @default("MVR")
+  fcTotalCents  BigInt? // total in USD cents when the invoice is USD
+  notes         String    @default("")
+  paymentTerms  String    @default("Payment due within 30 days. Cash or bank transfer.")
+  isDemo        Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  issuedAt      DateTime?
 
   @@index([customerId])
   @@index([status])
@@ -354,14 +390,15 @@ model Invoice {
 
 model Allocation {
   // FIFO allocation of a customer payment (AR) or supplier payment (AP)
-  id            String @id @default(cuid())
-  kind          String  @default("AR") // AR | AP
-  paymentTxId   String
-  saleId        String? // AR target
-  txId          String? // AP target (credit purchase/expense transaction)
-  invoiceId     String?
-  amountCents   Int
-  isDemo        Boolean @default(false)
+  id          String  @id @default(cuid())
+  kind        String  @default("AR") // AR | AP
+  paymentTxId String
+  saleId      String? // AR target
+  txId        String? // AP target (credit purchase/expense transaction)
+  invoiceId   String?
+  amountCents BigInt  // MVR book value released
+  fcCents     BigInt? // USD amount released, when either side is USD-denominated
+  isDemo      Boolean @default(false)
 
   @@index([saleId])
   @@index([txId])
@@ -370,53 +407,58 @@ model Allocation {
 
 // ---------- Shipments & agents ----------
 model Shipment {
-  id                 String    @id @default(cuid())
-  shipNo             String    @unique // SHP-2026-00001
-  dispatchDate       DateTime
-  destination        String    @default("Malé")
-  agentId            String // Customer with type AGENT
-  status             String    @default("DISPATCHED") // DISPATCHED | SETTLED | REVERSED
-  dueDate            DateTime?
-  expectedCents      Int       @default(0)
-  actualCents        Int? // actual selling proceeds (set at settlement)
-  commissionBp       Int       @default(0)
-  commissionCents    Int       @default(0)
-  transportCents     Int       @default(0)
-  otherDeductionCents Int      @default(0)
-  costOfFishCents    Int       @default(0) // inventory cost moved to consignment at dispatch
-  netSettlementCents Int       @default(0)
-  receivedCents      Int       @default(0) // at settlement + later payments
-  outstandingCents   Int       @default(0)
-  settledAt          DateTime?
-  notes              String    @default("")
-  divisionId         String?
-  dispatchJournalId  String?
+  id                  String    @id @default(cuid())
+  shipNo              String    @unique // SHP-2026-00001
+  dispatchDate        DateTime
+  destination         String    @default("Malé")
+  agentId             String // Customer with type AGENT
+  status              String    @default("DISPATCHED") // DISPATCHED | SETTLED | REVERSED
+  dueDate             DateTime?
+  expectedCents       BigInt    @default(0)
+  actualCents         BigInt? // actual selling proceeds (set at settlement), MVR book
+  currency            String    @default("MVR") // settlement currency
+  fxRateBp            Int? // settlement rate when currency = USD
+  fcActualCents       BigInt? // actual proceeds in USD cents
+  commissionBp        Int       @default(0)
+  commissionCents     BigInt    @default(0)
+  transportCents      BigInt    @default(0)
+  otherDeductionCents BigInt    @default(0)
+  costOfFishCents     BigInt    @default(0) // inventory cost moved to consignment at dispatch
+  netSettlementCents  BigInt    @default(0)
+  fcNetCents          BigInt? // net settlement in USD cents when USD
+  fcReceivedCents     BigInt? // USD received so far
+  receivedCents       BigInt    @default(0) // at settlement + later payments (MVR book)
+  outstandingCents    BigInt    @default(0)
+  settledAt           DateTime?
+  notes               String    @default("")
+  divisionId          String?
+  dispatchJournalId   String?
   settlementJournalId String?
-  isDemo             Boolean   @default(false)
-  createdAt          DateTime  @default(now())
+  isDemo              Boolean   @default(false)
+  createdAt           DateTime  @default(now())
 
   @@index([agentId])
   @@index([status])
 }
 
 model ShipmentLine {
-  id                String @id @default(cuid())
-  shipmentId        String
-  speciesId         String
-  pieces            Int?
-  weightG           Int
-  expectedUnitPriceCents Int // per kg
-  lineExpectedCents Int
-  isDemo            Boolean @default(false)
+  id                     String  @id @default(cuid())
+  shipmentId             String
+  speciesId              String
+  pieces                 Int?
+  weightG                Int
+  expectedUnitPriceCents BigInt // per kg
+  lineExpectedCents      BigInt
+  isDemo                 Boolean @default(false)
 
   @@index([shipmentId])
 }
 
 model ShipmentPayment {
   id             String   @id @default(cuid())
-  shipmentId      String
+  shipmentId     String
   date           DateTime
-  amountCents    Int
+  amountCents    BigInt
   method         String?
   bankAccountId  String?
   reference      String   @default("")
@@ -429,35 +471,38 @@ model ShipmentPayment {
 
 // ---------- Loans ----------
 model Loan {
-  id             String   @id @default(cuid())
-  loanNo         String   @unique // LOAN-2026-00001
-  direction      String // PAYABLE (we owe) | RECEIVABLE (owed to us)
-  counterparty   String
-  customerId     String?
-  supplierId     String?
-  principalCents Int
-  interestBp     Int      @default(0) // 0 = interest-free
-  termMonths     Int      @default(0) // 0 = on demand
-  installmentEvery Int    @default(1) // installment every N months
-  startDate      DateTime
-  status         String   @default("ACTIVE") // ACTIVE | SETTLED | REVERSED
-  notes          String   @default("")
-  journalEntryId String?
-  isDemo         Boolean  @default(false)
-  createdAt      DateTime @default(now())
+  id               String   @id @default(cuid())
+  loanNo           String   @unique // LOAN-2026-00001
+  direction        String // PAYABLE (we owe) | RECEIVABLE (owed to us)
+  counterparty     String
+  customerId       String?
+  supplierId       String?
+  principalCents   BigInt
+  currency         String   @default("MVR")
+  fxRateBp         Int? // booking rate when currency = USD
+  fcPrincipalCents BigInt? // principal in USD cents when USD
+  interestBp       Int      @default(0) // 0 = interest-free
+  termMonths       Int      @default(0) // 0 = on demand
+  installmentEvery Int      @default(1) // installment every N months
+  startDate        DateTime
+  status           String   @default("ACTIVE") // ACTIVE | SETTLED | REVERSED
+  notes            String   @default("")
+  journalEntryId   String?
+  isDemo           Boolean  @default(false)
+  createdAt        DateTime @default(now())
 }
 
 model LoanInstallment {
-  id             String   @id @default(cuid())
-  loanId         String
-  seq            Int
-  dueDate        DateTime
-  principalCents Int
-  interestCents  Int
-  paidPrincipalCents Int @default(0)
-  paidInterestCents  Int @default(0)
-  status         String   @default("PENDING") // PENDING | PARTIAL | PAID | OVERDUE
-  isDemo         Boolean  @default(false)
+  id                 String   @id @default(cuid())
+  loanId             String
+  seq                Int
+  dueDate            DateTime
+  principalCents     BigInt
+  interestCents      BigInt
+  paidPrincipalCents BigInt   @default(0)
+  paidInterestCents  BigInt   @default(0)
+  status             String   @default("PENDING") // PENDING | PARTIAL | PAID | OVERDUE
+  isDemo             Boolean  @default(false)
 
   @@index([loanId, seq])
   @@index([status, dueDate])
@@ -467,8 +512,9 @@ model LoanPayment {
   id             String   @id @default(cuid())
   loanId         String
   date           DateTime
-  principalCents Int
-  interestCents  Int
+  principalCents BigInt
+  interestCents  BigInt
+  fcPaidCents    BigInt? // total paid in USD cents when the loan is USD
   method         String?
   bankAccountId  String?
   reference      String   @default("")
@@ -481,27 +527,29 @@ model LoanPayment {
 
 // ---------- Banking ----------
 model BankAccount {
-  id                String  @id @default(cuid())
-  name              String
-  type              String  @default("BANK") // CASH | BANK
-  bankName          String  @default("")
-  accountNo         String  @default("")
-  accountId         String? // GL account (created on setup)
-  openingCents      Int     @default(0)
-  isActive          Boolean @default(true)
-  isDemo            Boolean @default(false)
-  createdAt         DateTime @default(now())
+  id            String   @id @default(cuid())
+  name          String
+  type          String   @default("BANK") // CASH | BANK
+  bankName      String   @default("")
+  accountNo     String   @default("")
+  accountId     String? // GL account (created on setup)
+  currency      String   @default("MVR") // MVR | USD — label & default entry currency; GL keeps MVR book value
+  fxEvalEntryId String? // last unrealized-FX revaluation journal entry (reverse-previous pattern)
+  openingCents  BigInt   @default(0)
+  isActive      Boolean  @default(true)
+  isDemo        Boolean  @default(false)
+  createdAt     DateTime @default(now())
 }
 
 model StatementLine {
-  id           String   @id @default(cuid())
-  accountId    String
-  importId     String?
-  date         DateTime
-  description  String   @default("")
-  amountCents  Int // signed: + deposit, - withdrawal
+  id            String   @id @default(cuid())
+  accountId     String
+  importId      String?
+  date          DateTime
+  description   String   @default("")
+  amountCents   BigInt // signed: + deposit, - withdrawal
   matchedLineId String? // JournalLine id when matched
-  isDemo       Boolean  @default(false)
+  isDemo        Boolean  @default(false)
 
   @@index([accountId, date])
 }
@@ -510,9 +558,9 @@ model Reconciliation {
   id                 String    @id @default(cuid())
   accountId          String
   periodEnd          DateTime
-  statementCents     Int
-  bookCents          Int
-  differenceCents    Int
+  statementCents     BigInt
+  bookCents          BigInt
+  differenceCents    BigInt
   status             String    @default("OPEN") // OPEN | CONFIRMED
   confirmedAt        DateTime?
   notes              String    @default("")
@@ -527,78 +575,78 @@ model Reconciliation {
 
 // ---------- Assets ----------
 model Asset {
-  id              String    @id @default(cuid())
-  name            String
-  category        String    @default("EQUIPMENT") // VESSEL | DINGHY | REFRIGERATION | EQUIPMENT | OTHER
-  purchaseDate    DateTime
-  costCents       Int
-  usefulLifeMonths Int      @default(60)
-  residualCents   Int       @default(0)
-  method          String    @default("STRAIGHT_LINE")
-  status          String    @default("ACTIVE") // ACTIVE | DISPOSED
-  disposalDate    DateTime?
-  disposalCents   Int?
-  accountId       String?
-  divisionId      String?
-  notes           String    @default("")
-  isDemo          Boolean   @default(false)
-  createdAt       DateTime  @default(now())
+  id               String    @id @default(cuid())
+  name             String
+  category         String    @default("EQUIPMENT") // VESSEL | DINGHY | REFRIGERATION | EQUIPMENT | OTHER
+  purchaseDate     DateTime
+  costCents        BigInt
+  usefulLifeMonths Int       @default(60)
+  residualCents    BigInt    @default(0)
+  method           String    @default("STRAIGHT_LINE")
+  status           String    @default("ACTIVE") // ACTIVE | DISPOSED
+  disposalDate     DateTime?
+  disposalCents    BigInt?
+  accountId        String?
+  divisionId       String?
+  notes            String    @default("")
+  isDemo           Boolean   @default(false)
+  createdAt        DateTime  @default(now())
 }
 
 model DepRun {
-  id             String   @id @default(cuid())
+  id             String  @id @default(cuid())
   assetId        String
   period         String // "2026-08"
-  amountCents    Int
+  amountCents    BigInt
   journalEntryId String?
-  isDemo         Boolean  @default(false)
+  isDemo         Boolean @default(false)
 
   @@unique([assetId, period])
 }
 
 model MaintenanceLog {
-  id           String   @id @default(cuid())
-  assetId      String
-  date         DateTime
-  description  String
-  costCents    Int      @default(0)
+  id            String   @id @default(cuid())
+  assetId       String
+  date          DateTime
+  description   String
+  costCents     BigInt   @default(0)
   transactionId String?
-  isDemo       Boolean  @default(false)
+  isDemo        Boolean  @default(false)
 
   @@index([assetId])
 }
 
 // ---------- Recurring ----------
 model RecurringTx {
-  id           String   @id @default(cuid())
-  name         String
-  entryType    String // daily-entry type to generate, e.g. EXPENSE | INCOME | LOAN_REPAYMENT
-  frequency    String   @default("MONTHLY") // DAILY | WEEKLY | MONTHLY | QUARTERLY | ANNUAL | CUSTOM
-  interval     Int      @default(1)
-  dayOfMonth   Int? // for MONTHLY+, 1-28
-  startDate    DateTime
-  endDate      DateTime?
-  nextRun      DateTime
-  lastRun      DateTime?
-  amountMode   String   @default("FIXED") // FIXED | VARIABLE
-  amountCents  Int?
+  id            String    @id @default(cuid())
+  name          String
+  entryType     String // daily-entry type to generate, e.g. EXPENSE | INCOME | LOAN_REPAYMENT
+  frequency     String    @default("MONTHLY") // DAILY | WEEKLY | MONTHLY | QUARTERLY | ANNUAL | CUSTOM
+  interval      Int       @default(1)
+  dayOfMonth    Int? // for MONTHLY+, 1-28
+  startDate     DateTime
+  endDate       DateTime?
+  nextRun       DateTime
+  lastRun       DateTime?
+  amountMode    String    @default("FIXED") // FIXED | VARIABLE
+  amountCents   BigInt?
   category      String? // account id for the expense/income side
   bankAccountId String
-  loanId       String?
-  divisionId   String?
-  divisionScope String   @default("DIVISION")
-  autoPost     Boolean  @default(false) // requires explicit enabling
-  isActive     Boolean  @default(true)
-  description  String   @default("")
-  isDemo       Boolean  @default(false)
-  createdAt    DateTime @default(now())
+  loanId        String?
+  divisionId    String?
+  divisionScope String    @default("DIVISION")
+  autoPost      Boolean   @default(false) // requires explicit enabling
+  isActive      Boolean   @default(true)
+  description   String    @default("")
+  isDemo        Boolean   @default(false)
+  createdAt     DateTime  @default(now())
 }
 
 model RecurringRun {
   id            String   @id @default(cuid())
   recurringId   String
   date          DateTime
-  amountCents   Int
+  amountCents   BigInt
   status        String   @default("DRAFT") // DRAFT | POSTED
   transactionId String?
   isDemo        Boolean  @default(false)
@@ -608,50 +656,50 @@ model RecurringRun {
 
 // ---------- Documents ----------
 model Document {
-  id           String   @id @default(cuid())
-  filename     String
-  storageKey   String // path under db/storage
-  mimeType     String
-  sizeBytes    Int
-  category     String   @default("OTHER") // RECEIPT | SUPPLIER_INVOICE | SALES_INVOICE | BANK_STATEMENT | LOAN_AGREEMENT | SHIPMENT_DOC | OTHER
+  id            String   @id @default(cuid())
+  filename      String
+  storageKey    String // path under db/storage
+  mimeType      String
+  sizeBytes     Int
+  category      String   @default("OTHER") // RECEIPT | SUPPLIER_INVOICE | SALES_INVOICE | BANK_STATEMENT | LOAN_AGREEMENT | SHIPMENT_DOC | OTHER
   transactionId String?
-  divisionId   String?
-  description  String   @default("")
-  replacedById String?
-  isDemo       Boolean  @default(false)
-  createdAt    DateTime @default(now())
+  divisionId    String?
+  description   String   @default("")
+  replacedById  String?
+  isDemo        Boolean  @default(false)
+  createdAt     DateTime @default(now())
 
   @@index([transactionId])
 }
 
 // ---------- Budgets ----------
 model Budget {
-  id          String   @id @default(cuid())
+  id          String  @id @default(cuid())
   year        Int
   month       Int? // null = annual aggregate row
   divisionId  String?
   accountId   String
-  targetCents Int
-  isDemo      Boolean  @default(false)
+  targetCents BigInt
+  isDemo      Boolean @default(false)
 
   @@index([year, accountId])
 }
 
 // ---------- AI ----------
 model AiMessage {
-  id        String   @id @default(cuid())
-  role      String // user | assistant
-  content   String
-  provider  String   @default("glm")
-  ts        DateTime @default(now())
+  id       String   @id @default(cuid())
+  role     String // user | assistant
+  content  String
+  provider String   @default("glm")
+  ts       DateTime @default(now())
 }
 
 // ---------- Self tests ----------
 model SelfTestRun {
-  id         String   @id @default(cuid())
-  ts         DateTime @default(now())
-  passed     Int
-  failed     Int
-  durationMs Int      @default(0)
+  id          String   @id @default(cuid())
+  ts          DateTime @default(now())
+  passed      Int
+  failed      Int
+  durationMs  Int      @default(0)
   resultsJson String
 }

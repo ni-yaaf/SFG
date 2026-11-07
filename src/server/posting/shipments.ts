@@ -12,6 +12,8 @@ import {
   type PostCtx,
   PostingError,
 } from './core';
+import { n } from '@/lib/bigmoney';
+import { currencySchema, fxRateSchema, resolveRate, fxToBaseNum } from '../accounting/fx';
 
 // SFG — shipments to Malé agents (consignment model).
 // Dispatch:    dr Fish with Agents (1250) / cr Fish Inventory (1300) at cost.
@@ -150,13 +152,19 @@ export async function postShipmentDispatch(ctx: PostCtx, p: z.infer<typeof shipm
   return { transactionId: tr.id, shipNo, shipmentId: shipment.id, expectedCents: expected, costOfFishCents: costOfFish };
 }
 
+// Settlement may be in MVR (default) or USD — Malé agents/exporters often
+// remit in dollars. Proceeds convert to MVR book value at the settlement
+// rate; the outstanding amount is tracked in BOTH currencies so a later USD
+// payment settles by its USD amount (realized FX at payment time).
 export const shipmentSettlementSchema = z.object({
   shipmentId: z.string().min(1, 'Select the shipment to settle.'),
   settlementDate: z.coerce.date(),
-  actualCents: z.number().int().positive('Actual selling proceeds must be greater than zero.'),
-  transportCents: z.number().int().min(0).default(0),
-  otherDeductionCents: z.number().int().min(0).default(0),
-  receivedNowCents: z.number().int().min(0).default(0),
+  currency: currencySchema,
+  fxRateBp: fxRateSchema,
+  actualCents: z.number().int().positive('Actual selling proceeds must be greater than zero.'), // in `currency`
+  transportCents: z.number().int().min(0).default(0), // in `currency`
+  otherDeductionCents: z.number().int().min(0).default(0), // in `currency`
+  receivedNowCents: z.number().int().min(0).default(0), // in `currency`
   bankAccountId: z.string().optional().nullable(),
   reference: z.string().default(''),
   notes: z.string().default(''),
@@ -170,11 +178,27 @@ export async function postShipmentSettlement(ctx: PostCtx, p: z.infer<typeof shi
   const agent = await customerRef(ctx, sh.agentId);
   if (agent.type !== 'AGENT') throw new PostingError('Shipment agent record is invalid.');
 
-  const commission = Math.round((p.actualCents * sh.commissionBp) / 10000);
-  const net = p.actualCents - commission - p.transportCents - p.otherDeductionCents;
-  if (net < 0) throw new PostingError('Deductions exceed the actual proceeds.');
-  if (p.receivedNowCents > net) throw new PostingError('Received now cannot exceed the net settlement.');
-  const outstanding = net - p.receivedNowCents;
+  const fx = await resolveRate(ctx.tx, p.settlementDate, p.currency, p.fxRateBp);
+  const isUsd = fx.currency === 'USD';
+  const rateBp = isUsd ? fx.rateBp : 0;
+  const cvt = (x: number) => (isUsd ? fxToBaseNum(x, fx.rateBp) : x);
+  const fcMeta = isUsd ? { currency: 'USD' as const, fxRateBp: fx.rateBp } : {};
+  const fc = (x: number) => (isUsd ? { fcCents: x } : {});
+
+  // all maths first in the settlement currency, then converted for the books
+  const commissionFc = Math.round((p.actualCents * sh.commissionBp) / 10000);
+  const netFc = p.actualCents - commissionFc - p.transportCents - p.otherDeductionCents;
+  if (netFc < 0) throw new PostingError('Deductions exceed the actual proceeds.');
+  if (p.receivedNowCents > netFc) throw new PostingError('Received now cannot exceed the net settlement.');
+  const outstandingFc = netFc - p.receivedNowCents;
+
+  const actual = cvt(p.actualCents); // MVR revenue
+  const commission = cvt(commissionFc);
+  const transport = cvt(p.transportCents);
+  const other = cvt(p.otherDeductionCents);
+  const receivedNow = cvt(p.receivedNowCents);
+  const net = actual - commission - transport - other; // MVR book net
+  const outstanding = receivedNow > 0 || outstandingFc > 0 ? net - receivedNow : cvt(outstandingFc);
   const bank = p.receivedNowCents > 0 ? await bankRef(ctx, p.bankAccountId) : null;
   if (p.receivedNowCents > 0 && !p.bankAccountId) throw new PostingError('Money received now needs a cash/bank account.');
 
@@ -188,21 +212,21 @@ export async function postShipmentSettlement(ctx: PostCtx, p: z.infer<typeof shi
 
   const lines: Parameters<typeof createPostedJournal>[1]['lines'] = [];
   if (bank && p.receivedNowCents > 0) {
-    lines.push({ accountId: bank.glAccountId, debit: p.receivedNowCents, bankAccountId: bank.id, memo: 'Received now' });
+    lines.push({ accountId: bank.glAccountId, debit: receivedNow, bankAccountId: bank.id, memo: 'Received now', ...fcMeta, ...fc(p.receivedNowCents) });
   }
   if (outstanding > 0) {
-    lines.push({ accountId: ar.id, debit: outstanding, partyType: 'CUSTOMER', partyId: sh.agentId, shipmentId: sh.id, memo: `${agent.name} — settlement due` });
+    lines.push({ accountId: ar.id, debit: outstanding, partyType: 'CUSTOMER', partyId: sh.agentId, shipmentId: sh.id, memo: `${agent.name} — settlement due`, ...fcMeta, ...fc(outstandingFc) });
   }
-  if (commission > 0) lines.push({ accountId: commissionAcc.id, debit: commission, memo: `Agent commission (${(sh.commissionBp / 100).toFixed(1)}%)` });
-  if (p.transportCents > 0) lines.push({ accountId: transportAcc.id, debit: p.transportCents, memo: 'Transport' });
-  if (p.otherDeductionCents > 0) lines.push({ accountId: otherAcc.id, debit: p.otherDeductionCents, memo: 'Other deductions' });
-  lines.push({ accountId: cogsAcc.id, debit: sh.costOfFishCents, shipmentId: sh.id, memo: 'COGS — settled shipment' });
-  lines.push({ accountId: revenue.id, credit: p.actualCents, shipmentId: sh.id, memo: 'Malé fish sales (actual proceeds)' });
-  lines.push({ accountId: consignment.id, credit: sh.costOfFishCents, shipmentId: sh.id, memo: 'Consignment closed' });
+  if (commission > 0) lines.push({ accountId: commissionAcc.id, debit: commission, memo: `Agent commission (${(sh.commissionBp / 100).toFixed(1)}%)`, ...fcMeta, ...fc(commissionFc) });
+  if (transport > 0) lines.push({ accountId: transportAcc.id, debit: transport, memo: 'Transport', ...fcMeta, ...fc(p.transportCents) });
+  if (other > 0) lines.push({ accountId: otherAcc.id, debit: other, memo: 'Other deductions', ...fcMeta, ...fc(p.otherDeductionCents) });
+  lines.push({ accountId: cogsAcc.id, debit: n(sh.costOfFishCents), shipmentId: sh.id, memo: 'COGS — settled shipment' });
+  lines.push({ accountId: revenue.id, credit: actual, shipmentId: sh.id, memo: 'Malé fish sales (actual proceeds)', ...fcMeta, ...fc(p.actualCents) });
+  lines.push({ accountId: consignment.id, credit: n(sh.costOfFishCents), shipmentId: sh.id, memo: 'Consignment closed' });
 
   const je = await createPostedJournal(ctx.tx, {
     date: p.settlementDate,
-    memo: `Settlement of ${sh.shipNo} — ${agent.name}`,
+    memo: `Settlement of ${sh.shipNo} — ${agent.name}` + (isUsd ? ` (USD ${(p.actualCents / 100).toFixed(2)} @ ${(fx.rateBp / 10000).toFixed(4)})` : ''),
     divisionId: sh.divisionId ?? null,
     divisionScope: sh.divisionId ? 'DIVISION' : 'HEAD_OFFICE',
     sourceModule: 'SHIPMENTS',
@@ -216,12 +240,17 @@ export async function postShipmentSettlement(ctx: PostCtx, p: z.infer<typeof shi
     where: { id: sh.id },
     data: {
       status: 'SETTLED',
-      actualCents: p.actualCents,
+      currency: fx.currency,
+      fxRateBp: isUsd ? fx.rateBp : null,
+      actualCents: actual,
+      fcActualCents: isUsd ? p.actualCents : null,
       commissionCents: commission,
-      transportCents: p.transportCents,
-      otherDeductionCents: p.otherDeductionCents,
+      transportCents: transport,
+      otherDeductionCents: other,
       netSettlementCents: net,
-      receivedCents: { increment: p.receivedNowCents },
+      fcNetCents: isUsd ? netFc : null,
+      fcReceivedCents: isUsd ? p.receivedNowCents : null,
+      receivedCents: { increment: receivedNow },
       outstandingCents: outstanding,
       settledAt: p.settlementDate,
       settlementJournalId: je.id,
@@ -232,8 +261,11 @@ export async function postShipmentSettlement(ctx: PostCtx, p: z.infer<typeof shi
   const tr = await finalizeTransaction(ctx, existingTxId, {
     date: p.settlementDate,
     type: 'SHIPMENT_SETTLEMENT',
-    amountCents: p.actualCents,
-    description: `Settlement ${sh.shipNo} — ${agent.name}: proceeds MVR ${(p.actualCents / 100).toFixed(2)}, net MVR ${(net / 100).toFixed(2)}${outstanding > 0 ? `, MVR ${(outstanding / 100).toFixed(2)} outstanding` : ''}`,
+    amountCents: actual,
+    currency: fx.currency,
+    fcAmountCents: isUsd ? p.actualCents : null,
+    fxRateBp: isUsd ? fx.rateBp : null,
+    description: `Settlement ${sh.shipNo} — ${agent.name}: proceeds ${isUsd ? `USD ${(p.actualCents / 100).toFixed(2)} (MVR ${(actual / 100).toFixed(2)})` : `MVR ${(actual / 100).toFixed(2)}`}, net MVR ${(net / 100).toFixed(2)}${outstanding > 0 ? `, MVR ${(outstanding / 100).toFixed(2)} outstanding` : ''}`,
     method: bank ? bank.name + (outstanding > 0 ? ' + credit' : '') : 'Credit',
     bankAccountId: bank?.id ?? null,
     customerId: sh.agentId,

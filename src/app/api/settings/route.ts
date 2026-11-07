@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { hashPassword, verifyPassword } from '@/server/auth';
+import { encryptSecret } from '@/lib/secure-store';
 
 // GET /api/settings — settings (gemini key masked)
 export const GET = guard(async () => {
@@ -40,7 +41,7 @@ export const PATCH = guard(async (req: NextRequest) => {
   if (body?.backupReminderDays !== undefined) data.backupReminderDays = num(body.backupReminderDays, 1, 90);
   if (body?.theme !== undefined && ['light', 'dark', 'system'].includes(body.theme)) data.theme = body.theme;
   if (body?.aiProvider !== undefined && ['glm', 'gemini'].includes(body.aiProvider)) data.aiProvider = body.aiProvider;
-  if (body?.geminiApiKey !== undefined) data.geminiApiKey = String(body.geminiApiKey).trim();
+  if (body?.geminiApiKey !== undefined) data.geminiApiKey = encryptSecret(String(body.geminiApiKey).trim()); // AES-256-GCM at rest
   if (body?.geminiModel !== undefined) data.geminiModel = String(body.geminiModel).slice(0, 60);
   if (body?.newPassword) {
     const user = await db.user.findFirst();

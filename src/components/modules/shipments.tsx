@@ -47,6 +47,8 @@ export function ShipmentsModule() {
   const [other, setOther] = useState('');
   const [receivedNow, setReceivedNow] = useState('');
   const [reference, setReference] = useState('');
+  const [sCur, setSCur] = useState('MVR');
+  const [sRate, setSRate] = useState('');
   // payment form state
   const [pDate, setPDate] = useState(new Date().toISOString().slice(0, 10));
   const [pAmount, setPAmount] = useState('');
@@ -140,13 +142,29 @@ export function ShipmentsModule() {
               {settleFor?.agentName} sold the fish. Enter the actual proceeds and deductions. Net = actual − commission ({((settleFor?.commissionBp ?? 0) / 100).toFixed(1)}%) − transport − other.
             </p>
           </DialogHeader>
+          <div className="rounded-lg border bg-muted/30 p-2 text-[11px] text-muted-foreground">
+            Agents often remit in US dollars. Choose USD to enter the proceeds in dollars — they convert to MVR at the latest saved rate (Settings → Exchange rates).
+          </div>
           <div className="grid gap-2 sm:grid-cols-2">
+            <div>
+              <FieldLabel>Settlement currency</FieldLabel>
+              <select className="h-9 w-full rounded-md border bg-transparent px-2 text-sm" value={sCur} onChange={(e) => setSCur(e.target.value)}>
+                <option value="MVR">MVR — Rufiyaa</option>
+                <option value="USD">USD — US Dollar</option>
+              </select>
+            </div>
+            {sCur === 'USD' ? (
+              <div>
+                <FieldLabel hint="Leave blank to use the latest saved rate.">Rate (MVR per 1 USD)</FieldLabel>
+                <Input value={sRate} onChange={(e) => setSRate(e.target.value)} inputMode="decimal" placeholder="e.g. 15.42" />
+              </div>
+            ) : <div />}
             <div>
               <FieldLabel>Settlement date</FieldLabel>
               <DateInput value={sDate} onChange={setSDate} />
             </div>
             <div>
-              <FieldLabel>Actual selling proceeds</FieldLabel>
+              <FieldLabel>Actual selling proceeds {sCur === 'USD' ? '(USD)' : ''}</FieldLabel>
               <MoneyInput value={actual} onChange={setActual} placeholder={fmtMVR(settleFor?.expectedCents ?? 0)} />
             </div>
             <div>
@@ -183,6 +201,8 @@ export function ShipmentsModule() {
                     action: 'settle',
                     payload: {
                       settlementDate: new Date(sDate),
+                      currency: sCur,
+                      fxRateBp: sCur === 'USD' && sRate.trim() ? Math.round((parseFloat(sRate) || 0) * 10000) : undefined,
                       actualCents: actualC,
                       transportCents: Math.round(parseFloat(transport || '0') * 100) || 0,
                       otherDeductionCents: Math.round(parseFloat(other || '0') * 100) || 0,

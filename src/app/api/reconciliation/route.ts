@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { getBankBook } from '@/server/reports/ledger';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/reconciliation?accountId= — statement lines, book entries, matches, history
 export const GET = guard(async (req: NextRequest) => {
@@ -20,8 +21,8 @@ export const GET = guard(async (req: NextRequest) => {
   // auto-match suggestions: same amount, same direction, within 3 days
   const suggestions = unmatchedStmt.map((s) => {
     const candidates = unmatchedBook.filter((b) => {
-      const amount = Math.abs(s.amountCents);
-      const signed = s.amountCents >= 0 ? b.inflow : b.outflow;
+      const amount = Math.abs(n(s.amountCents));
+      const signed = n(s.amountCents) >= 0 ? b.inflow : b.outflow;
       return signed === amount && Math.abs(b.date.getTime() - s.date.getTime()) <= 3 * 86400000;
     });
     return { stmtId: s.id, description: s.description, date: s.date, amountCents: s.amountCents, candidates: candidates.slice(0, 3).map((c) => ({ lineId: c.lineId, memo: c.memo, date: c.date, ref: c.ref })) };

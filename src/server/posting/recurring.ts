@@ -1,6 +1,7 @@
 import { db } from '@/lib/db';
 import type { Prisma } from '@prisma/client';
 import { PostingError } from './core';
+import { n } from '@/lib/bigmoney';
 
 // SFG — recurring transactions.
 // Due occurrences generate DRAFT transactions for administrator review by
@@ -82,14 +83,15 @@ export async function runDueRecurring(
         }
         try {
           const { submitEntry } = await import('./dispatch');
+          const amt = rule.amountCents == null ? 0 : n(rule.amountCents);
           const res = await submitEntry(rule.entryType as never, {
             date: occurrenceDate,
-            amountCents: rule.amountCents,
+            amountCents: amt,
             bankAccountId: rule.bankAccountId,
             expenseAccountId: rule.entryType === 'EXPENSE' ? rule.category ?? undefined : undefined,
             incomeAccountId: rule.entryType === 'INCOME' ? rule.category ?? undefined : undefined,
             loanId: rule.entryType === 'LOAN_REPAYMENT' ? rule.loanId ?? undefined : undefined,
-            principalCents: rule.entryType === 'LOAN_REPAYMENT' ? rule.amountCents ?? 0 : undefined,
+            principalCents: rule.entryType === 'LOAN_REPAYMENT' ? amt : undefined,
             description: `[Recurring] ${rule.name}`,
             divisionId: rule.divisionId ?? undefined,
             divisionScope: rule.divisionScope ?? undefined,
@@ -103,7 +105,7 @@ export async function runDueRecurring(
             data: {
               recurringId: rule.id,
               date: occurrenceDate,
-              amountCents: rule.amountCents ?? 0,
+              amountCents: rule.amountCents == null ? 0 : n(rule.amountCents),
               status: rule.autoPost ? 'POSTED' : 'DRAFT',
               transactionId: res.transactionId,
               isDemo,
@@ -113,7 +115,7 @@ export async function runDueRecurring(
             name: rule.name,
             txRef: res.ref,
             date: occurrenceDate.toISOString().slice(0, 10),
-            amountCents: rule.amountCents ?? 0,
+            amountCents: rule.amountCents == null ? 0 : n(rule.amountCents),
             posted: rule.autoPost,
           });
         } catch (e) {

@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { submitEntry } from '@/server/posting/dispatch';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/loans/[id] — schedule, payments, live balance
 export const GET = guard(async (_req: NextRequest, { params }) => {
@@ -10,18 +11,18 @@ export const GET = guard(async (_req: NextRequest, { params }) => {
   if (!loan) throw new ApiError('Loan not found.', 404);
   const installments = await db.loanInstallment.findMany({ where: { loanId: id }, orderBy: { seq: 'asc' } });
   const payments = await db.loanPayment.findMany({ where: { loanId: id }, orderBy: { date: 'asc' } });
-  const paidPrincipal = payments.reduce((s, p) => s + p.principalCents, 0);
-  const paidInterest = payments.reduce((s, p) => s + p.interestCents, 0);
+  const paidPrincipal = payments.reduce((s, p) => s + n(p.principalCents), 0);
+  const paidInterest = payments.reduce((s, p) => s + n(p.interestCents), 0);
   return ok({
     loan,
     installments: installments.map((i) => ({
       ...i,
-      open: i.principalCents - i.paidPrincipalCents + (i.interestCents - i.paidInterestCents),
+      open: n(i.principalCents) - n(i.paidPrincipalCents) + (n(i.interestCents) - n(i.paidInterestCents)),
     })),
     payments,
     balance: {
-      remainingPrincipalCents: loan.principalCents - paidPrincipal,
-      remainingInterestCents: Math.max(installments.reduce((s, i) => s + i.interestCents, 0) - paidInterest, 0),
+      remainingPrincipalCents: n(loan.principalCents) - paidPrincipal,
+      remainingInterestCents: Math.max(installments.reduce((s, i) => s + n(i.interestCents), 0) - paidInterest, 0),
       paidPrincipalCents: paidPrincipal,
       paidInterestCents: paidInterest,
     },

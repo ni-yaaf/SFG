@@ -12,6 +12,7 @@ import {
   type PostCtx,
   PostingError,
 } from './core';
+import { n } from '@/lib/bigmoney';
 
 // SFG — assets. Straight-line depreciation, monthly runs, maintenance log.
 
@@ -119,9 +120,9 @@ export async function runDepreciation(ctx: PostCtx, period: string, existingTxId
   for (const a of assets) {
     const existing = await ctx.tx.depRun.findUnique({ where: { assetId_period: { assetId: a.id, period } } });
     if (existing) continue;
-    const depreciable = a.costCents - a.residualCents;
+    const depreciable = n(a.costCents) - n(a.residualCents);
     const existingRuns = await ctx.tx.depRun.findMany({ where: { assetId: a.id } });
-    const alreadyTaken = existingRuns.reduce((s, r) => s + r.amountCents, 0);
+    const alreadyTaken = existingRuns.reduce((s, r) => s + n(r.amountCents), 0);
     const remaining = depreciable - alreadyTaken;
     if (remaining <= 0) continue;
     const monthly = Math.round(depreciable / a.usefulLifeMonths);

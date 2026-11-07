@@ -1,11 +1,16 @@
 import type { Prisma } from '@prisma/client';
+import { n } from '@/lib/bigmoney';
+import { fxToBase, BASE_CURRENCY } from './fx';
 
 // SFG — double-entry engine. Invariants enforced here and nowhere bypassed:
-//  1. Every posted journal entry has sum(debits) === sum(credits) (integer cents).
+//  1. Every posted journal entry has sum(debits) === sum(credits) (integer cents,
+//     base currency MVR — foreign-currency lines are converted at entry).
 //  2. Every line carries exactly one non-zero side.
 //  3. Total of an entry must be > 0.
 //  4. Journal entries are immutable once posted — corrections are mirrored
 //     reversing entries linked to the original.
+//  5. A foreign-currency line stores currency + fcCents + fxRateBp and its
+//     MVR book amount must equal fcCents converted at fxRateBp (±2 cents).
 // Balances/reports are ALWAYS derived from posted JournalLines. Nothing else
 // stores authoritative balances.
 
@@ -13,8 +18,11 @@ type Client = Prisma.TransactionClient;
 
 export interface LineSpec {
   accountId: string;
-  debit?: number; // cents
-  credit?: number; // cents
+  debit?: number; // cents, MVR book value (base currency)
+  credit?: number;
+  currency?: string; // transaction currency ('MVR' default, 'USD')
+  fcCents?: number; // original amount in `currency` cents; required when currency != MVR
+  fxRateBp?: number; // MVR per 1 unit of `currency` × 10,000; required when currency != MVR
   partyType?: 'CUSTOMER' | 'SUPPLIER';
   partyId?: string;
   bankAccountId?: string;
@@ -59,6 +67,7 @@ export function assertBalanced(lines: LineSpec[]): void {
     if (d > 0 && c > 0) throw new AccountingError('A journal line cannot be both a debit and a credit.');
     if (d === 0 && c === 0) throw new AccountingError('Every journal line needs a debit or a credit amount.');
     if (!l.accountId) throw new AccountingError('Journal line missing account.');
+    validateFxLine(l);
     dr += d;
     cr += c;
   }
@@ -66,6 +75,25 @@ export function assertBalanced(lines: LineSpec[]): void {
   if (dr !== cr) {
     throw new AccountingError(
       `Unbalanced journal entry: debits ${(dr / 100).toFixed(2)} vs credits ${(cr / 100).toFixed(2)} MVR. The entry was rejected.`
+    );
+  }
+}
+
+/** Foreign-currency lines must carry their original amount, the rate used, and
+ *  an MVR book value consistent with that rate (±2 cents rounding tolerance). */
+export function validateFxLine(l: LineSpec): void {
+  const cur = l.currency ?? BASE_CURRENCY;
+  if (cur === BASE_CURRENCY) return;
+  if (cur !== 'USD') throw new AccountingError(`Unsupported currency "${cur}". Only MVR and USD are available.`);
+  const fc = l.fcCents ?? 0;
+  const rate = l.fxRateBp ?? 0;
+  if (fc <= 0) throw new AccountingError('A USD journal line needs its original USD amount.');
+  if (rate <= 0) throw new AccountingError('A USD journal line needs the exchange rate used.');
+  const book = Math.max(l.debit ?? 0, l.credit ?? 0);
+  const expected = Number(fxToBase(fc, rate));
+  if (Math.abs(book - expected) > 2) {
+    throw new AccountingError(
+      `USD line book value MVR ${(book / 100).toFixed(2)} does not match USD ${(fc / 100).toFixed(2)} at rate ${(rate / 10000).toFixed(4)} (expected ~MVR ${(expected / 100).toFixed(2)}).`
     );
   }
 }
@@ -89,12 +117,16 @@ export async function createPostedJournal(tx: Client, spec: JournalSpec) {
     },
   });
   for (const l of spec.lines) {
+    validateFxLine(l);
     await tx.journalLine.create({
       data: {
         entryId: entry.id,
         accountId: l.accountId,
         debitCents: l.debit ?? 0,
         creditCents: l.credit ?? 0,
+        currency: l.currency ?? BASE_CURRENCY,
+        fcCents: l.fcCents != null ? l.fcCents : null,
+        fxRateBp: l.fxRateBp != null ? l.fxRateBp : null,
         partyType: l.partyType ?? null,
         partyId: l.partyId ?? null,
         bankAccountId: l.bankAccountId ?? null,
@@ -126,8 +158,12 @@ export async function reverseJournal(
   const origLines = await tx.journalLine.findMany({ where: { entryId: originalEntryId } });
   const mirrored: LineSpec[] = origLines.map((l) => ({
     accountId: l.accountId,
-    debit: l.creditCents, // swap sides
-    credit: l.debitCents,
+    debit: n(l.creditCents), // swap sides
+    credit: n(l.debitCents),
+    // keep the foreign-currency dimension so a reversal nets out USD too
+    currency: l.currency,
+    fcCents: l.fcCents == null ? undefined : n(l.fcCents),
+    fxRateBp: l.fxRateBp ?? undefined,
     partyType: (l.partyType as 'CUSTOMER' | 'SUPPLIER') ?? undefined,
     partyId: l.partyId ?? undefined,
     bankAccountId: l.bankAccountId ?? undefined,

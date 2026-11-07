@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { decryptSecret, encryptSecret, isEncryptedSecret } from '@/lib/secure-store';
 
 // SFG — switchable AI provider (server-side only).
 // 'glm'    : built-in z-ai-web-dev-sdk, no key required (default)
@@ -33,7 +34,16 @@ RULES — these are hard requirements:
 async function getActiveProvider(): Promise<{ provider: 'glm' | 'gemini'; geminiKey: string; geminiModel: string }> {
   const s = await db.settings.findUnique({ where: { id: 'main' } });
   const provider = s?.aiProvider === 'gemini' ? 'gemini' : 'glm';
-  return { provider, geminiKey: s?.geminiApiKey ?? '', geminiModel: s?.geminiModel || 'gemini-flash-latest' };
+  let key = s?.geminiApiKey ?? '';
+  if (key) {
+    if (isEncryptedSecret(key)) {
+      key = decryptSecret(key);
+    } else {
+      // legacy plaintext key — migrate to encrypted storage on first read
+      await db.settings.update({ where: { id: 'main' }, data: { geminiApiKey: encryptSecret(key) } });
+    }
+  }
+  return { provider, geminiKey: key, geminiModel: s?.geminiModel || 'gemini-flash-latest' };
 }
 
 export async function askAnalyst(history: ChatTurn[], digest: string): Promise<ProviderResult> {

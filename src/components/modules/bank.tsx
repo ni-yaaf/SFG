@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 export function BankModule() {
   const ctx = useAppCtx((s) => s.ctx);
   const { data, loading, refresh } = useApi<{
-    rows: { id: string; name: string; type: string; bankName: string; accountNo: string; bookBalanceCents: number; recent: { date: string; ref: string; memo: string; inflow: number; outflow: number; balance: number }[] }[];
+    rows: { id: string; name: string; type: string; currency: string; bankName: string; accountNo: string; bookBalanceCents: number; recent: { date: string; ref: string; memo: string; inflow: number; outflow: number; balance: number }[] }[];
   }>('/api/bank');
   const [reconFor, setReconFor] = useState<string | null>(null);
 
@@ -31,6 +31,7 @@ export function BankModule() {
   const [newOpen, setNewOpen] = useState(false);
   const [nName, setNName] = useState('');
   const [nType, setNType] = useState('BANK');
+  const [nCurrency, setNCurrency] = useState('MVR');
   const [nBankName, setNBankName] = useState('');
   const [nNo, setNNo] = useState('');
   const [nOpening, setNOpening] = useState('');
@@ -74,7 +75,7 @@ export function BankModule() {
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-semibold">
-                      {a.name} <span className="text-[10px] uppercase text-muted-foreground">{a.type === 'CASH' ? 'cash' : a.bankName || 'bank'}</span>
+                      {a.name} <span className="text-[10px] uppercase text-muted-foreground">{a.type === 'CASH' ? 'cash' : a.bankName || 'bank'}{a.currency === 'USD' ? ' · USD' : ''}</span>
                     </p>
                     <p className="text-xs text-muted-foreground">{a.accountNo || '—'}</p>
                   </div>
@@ -130,12 +131,19 @@ export function BankModule() {
               <FieldLabel>Account name</FieldLabel>
               <Input value={nName} onChange={(e) => setNName(e.target.value)} placeholder="e.g. BML — Savings" />
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-3">
               <div>
                 <FieldLabel>Type</FieldLabel>
                 <select className="h-9 w-full rounded-md border bg-transparent px-2 text-sm" value={nType} onChange={(e) => setNType(e.target.value)}>
                   <option value="BANK">Bank</option>
                   <option value="CASH">Cash box</option>
+                </select>
+              </div>
+              <div>
+                <FieldLabel hint="USD accounts hold dollars; the books keep their MVR value.">Currency</FieldLabel>
+                <select className="h-9 w-full rounded-md border bg-transparent px-2 text-sm" value={nCurrency} onChange={(e) => setNCurrency(e.target.value)}>
+                  <option value="MVR">MVR</option>
+                  <option value="USD">USD</option>
                 </select>
               </div>
               <div>
@@ -166,6 +174,7 @@ export function BankModule() {
                     action: 'create',
                     name: nName,
                     type: nType,
+                    currency: nCurrency,
                     bankName: nBankName,
                     accountNo: nNo,
                     openingCents: Math.round(parseFloat(nOpening || '0') * 100) || 0,
@@ -174,6 +183,7 @@ export function BankModule() {
                   setNewOpen(false);
                   setNName('');
                   setNOpening('');
+                  setNCurrency('MVR');
                   void refresh();
                 } catch (e) {
                   toast.error(e instanceof Error ? e.message : 'Failed.');

@@ -3,6 +3,7 @@ import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { submitEntry } from '@/server/posting/dispatch';
 import { runDepreciation } from '@/server/posting/assets';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/assets — register with accumulated depreciation & book values
 export const GET = guard(async () => {
@@ -11,13 +12,17 @@ export const GET = guard(async () => {
   const logs = await db.maintenanceLog.findMany({ orderBy: { date: 'desc' } });
   const rows = assets.map((a) => {
     const runs = depRuns.filter((r) => r.assetId === a.id);
-    const accum = runs.reduce((s, r) => s + r.amountCents, 0);
-    const monthly = a.usefulLifeMonths > 0 ? Math.round((a.costCents - a.residualCents) / a.usefulLifeMonths) : 0;
-    const remaining = a.costCents - a.residualCents - accum;
+    const accum = runs.reduce((s, r) => s + n(r.amountCents), 0);
+    const cost = n(a.costCents);
+    const residual = n(a.residualCents);
+    const monthly = a.usefulLifeMonths > 0 ? Math.round((cost - residual) / a.usefulLifeMonths) : 0;
+    const remaining = cost - residual - accum;
     return {
       ...a,
+      costCents: cost,
+      residualCents: residual,
       accumDepCents: accum,
-      bookValueCents: a.costCents - accum,
+      bookValueCents: cost - accum,
       monthlyDepCents: monthly,
       fullyDepreciated: remaining <= 0,
       depRuns: runs,

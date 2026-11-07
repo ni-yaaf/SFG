@@ -4,6 +4,7 @@ import { guard, ok } from '@/server/api';
 import { getAccountBalances, getARByCustomer, getAPBySupplier, getInventoryValuation, getLoanBalances } from '@/server/reports/ledger';
 import { getIncomeStatement } from '@/server/reports/statements';
 import { monthsBetween, monthKey, monthRange, resolvePreset } from '@/lib/dates';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/dashboard?preset=this-year|from,to — KPIs, charts, control centre.
 // Every number is derived from posted journal entries — nothing is cached.
@@ -82,9 +83,9 @@ export const GET = guard(async (req: NextRequest) => {
         const a = accById.get(l.accountId);
         if (!a) continue;
         if (categoryFilter && a.code !== categoryFilter && a.type !== 'REVENUE' && a.type !== 'EXPENSE') continue;
-        if (a.type === 'REVENUE') revenue += l.creditCents - l.debitCents;
-        if (a.category === 'COGS') cogs += l.debitCents - l.creditCents;
-        if (a.type === 'EXPENSE' && a.category !== 'COGS') expenses += l.debitCents - l.creditCents;
+        if (a.type === 'REVENUE') revenue += n(l.creditCents) - n(l.debitCents);
+        if (a.category === 'COGS') cogs += n(l.debitCents) - n(l.creditCents);
+        if (a.type === 'EXPENSE' && a.category !== 'COGS') expenses += n(l.debitCents) - n(l.creditCents);
       }
     }
     return { month: mk, revenue, expenses: expenses + cogs, profit: revenue - expenses - cogs };
@@ -108,7 +109,7 @@ export const GET = guard(async (req: NextRequest) => {
     for (const e of entries) {
       if (e.date < from || e.date > to) continue;
       for (const l of e.lines) {
-        if (l.bankAccountId) net += l.debitCents - l.creditCents;
+        if (l.bankAccountId) net += n(l.debitCents) - n(l.creditCents);
       }
     }
     return { month: mk, net };
@@ -123,7 +124,7 @@ export const GET = guard(async (req: NextRequest) => {
   const salesByMonth = months.map((mk) => {
     const { from, to } = monthRange(mk);
     const rows = sales.filter((s) => s.date >= from && s.date <= to);
-    return { month: mk, count: rows.length, revenue: rows.reduce((s, r) => s + r.totalCents, 0) };
+    return { month: mk, count: rows.length, revenue: rows.reduce((s, r) => s + n(r.totalCents), 0) };
   });
   const speciesSales = new Map<string, { kg: number; revenue: number }>();
   for (const sl of saleLines) {
@@ -133,7 +134,7 @@ export const GET = guard(async (req: NextRequest) => {
     const key = speciesById.get(sl.speciesId) ?? sl.speciesId;
     const cur = speciesSales.get(key) ?? { kg: 0, revenue: 0 };
     cur.kg += sl.weightG;
-    cur.revenue += sl.lineTotalCents;
+    cur.revenue += n(sl.lineTotalCents);
     speciesSales.set(key, cur);
   }
   const salesPerformance = {
@@ -182,7 +183,7 @@ export const GET = guard(async (req: NextRequest) => {
   // 1. overdue customer payments (open credit sales past due)
   const openSales = await db.sale.findMany({ where: { status: 'POSTED', onCreditCents: { gt: 0 } } });
   const overdueAR = openSales
-    .map((s) => ({ ...s, open: s.onCreditCents - s.allocatedCents }))
+    .map((s) => ({ ...s, open: n(s.onCreditCents) - n(s.allocatedCents) }))
     .filter((s) => s.open > 0 && (s.dueDate ? s.dueDate < today : Date.now() - s.date.getTime() > arOverdueDays * 86400000));
   controlCentre.push({
     key: 'ar',
@@ -204,7 +205,7 @@ export const GET = guard(async (req: NextRequest) => {
     count: overdueAgent.length,
     items: overdueAgent.slice(0, 10).map((s) => ({
       label: `${s.shipNo} — ${custById.get(s.agentId)?.name ?? 'Agent'}`,
-      detail: s.status === 'DISPATCHED' ? 'Not settled yet' : `Outstanding MVR ${(s.outstandingCents / 100).toFixed(2)}`,
+      detail: s.status === 'DISPATCHED' ? 'Not settled yet' : `Outstanding MVR ${(n(s.outstandingCents) / 100).toFixed(2)}`,
       link: 'shipments',
     })),
   });
@@ -219,7 +220,7 @@ export const GET = guard(async (req: NextRequest) => {
     count: upcomingLoans.length,
     items: upcomingLoans.slice(0, 10).map((i) => ({
       label: `${loanById.get(i.loanId)?.loanNo ?? '?'} — ${loanById.get(i.loanId)?.counterparty ?? '?'}`,
-      detail: `Due ${i.dueDate.toISOString().slice(0, 10)}: MVR ${((i.principalCents - i.paidPrincipalCents + i.interestCents - i.paidInterestCents) / 100).toFixed(2)}`,
+      detail: `Due ${i.dueDate.toISOString().slice(0, 10)}: MVR ${((n(i.principalCents) - n(i.paidPrincipalCents) + n(i.interestCents) - n(i.paidInterestCents)) / 100).toFixed(2)}`,
       link: 'loans',
     })),
   });
@@ -229,9 +230,9 @@ export const GET = guard(async (req: NextRequest) => {
   const openCreditTx = await db.transaction.findMany({ where: { status: 'POSTED', method: 'Credit', supplierId: { not: null } } });
   const apAllocations = await db.allocation.findMany({ where: { kind: 'AP' } });
   const apAllocByTx = new Map<string, number>();
-  for (const a of apAllocations) if (a.txId) apAllocByTx.set(a.txId, (apAllocByTx.get(a.txId) ?? 0) + a.amountCents);
+  for (const a of apAllocations) if (a.txId) apAllocByTx.set(a.txId, (apAllocByTx.get(a.txId) ?? 0) + n(a.amountCents));
   const unpaidSupplier = openCreditTx
-    .map((t) => ({ ...t, open: t.amountCents - (apAllocByTx.get(t.id) ?? 0) }))
+    .map((t) => ({ ...t, amountCents: n(t.amountCents), open: n(t.amountCents) - (apAllocByTx.get(t.id) ?? 0) }))
     .filter((t) => t.open > 0 && t.date <= supplierHorizon);
   controlCentre.push({
     key: 'ap',
@@ -252,7 +253,7 @@ export const GET = guard(async (req: NextRequest) => {
     count: unmatchedStmt.length,
     items: unmatchedStmt.slice(0, 10).map((s) => ({
       label: s.description || '(no description)',
-      detail: `${s.date.toISOString().slice(0, 10)} — MVR ${(s.amountCents / 100).toFixed(2)}`,
+      detail: `${s.date.toISOString().slice(0, 10)} — MVR ${(n(s.amountCents) / 100).toFixed(2)}`,
       link: 'bank',
     })),
   });

@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { getTrialBalance, getGeneralLedger } from '@/server/reports/ledger';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/accounting?view=coa|trial-balance|ledger&accountId=&from=&to=
 export const GET = guard(async (req: NextRequest) => {
@@ -13,8 +14,8 @@ export const GET = guard(async (req: NextRequest) => {
     const totals = new Map<string, { debit: number; credit: number }>();
     for (const e of entries) for (const l of e.lines) {
       const cur = totals.get(l.accountId) ?? { debit: 0, credit: 0 };
-      cur.debit += l.debitCents;
-      cur.credit += l.creditCents;
+      cur.debit += n(l.debitCents);
+      cur.credit += n(l.creditCents);
       totals.set(l.accountId, cur);
     }
     return ok({

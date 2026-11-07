@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { fmtMVR } from '@/lib/money';
 import { getAccountBalances, getARByCustomer, getAPBySupplier, getInventoryValuation, getLoanBalances } from '@/server/reports/ledger';
 import { getBalanceSheet, getCashFlow, getIncomeStatement } from '@/server/reports/statements';
+import { n } from '@/lib/bigmoney';
 
 // SFG — the ONLY data the AI analyst ever sees: a verified digest computed
 // from the posted ledger at request time. The AI cannot query the database,
@@ -36,9 +37,9 @@ export async function buildDigest(): Promise<string> {
     const agent = custById.get(s.agentId);
     if (!agent) continue;
     if (s.status === 'DISPATCHED') {
-      agentLines.push(`  - ${s.shipNo} (${agent.name}): dispatched ${s.dispatchDate.toISOString().slice(0, 10)}, NOT settled, expected ${fmtMVR(s.expectedCents)}${s.dueDate ? `, due ${s.dueDate.toISOString().slice(0, 10)}` : ''}`);
+      agentLines.push(`  - ${s.shipNo} (${agent.name}): dispatched ${s.dispatchDate.toISOString().slice(0, 10)}, NOT settled, expected ${fmtMVR(n(s.expectedCents))}${s.dueDate ? `, due ${s.dueDate.toISOString().slice(0, 10)}` : ''}`);
     } else if (s.status === 'SETTLED' && s.outstandingCents > 0) {
-      agentLines.push(`  - ${s.shipNo} (${agent.name}): settled, outstanding to collect ${fmtMVR(s.outstandingCents)}`);
+      agentLines.push(`  - ${s.shipNo} (${agent.name}): settled, outstanding to collect ${fmtMVR(n(s.outstandingCents))}`);
     }
   }
 
@@ -75,7 +76,7 @@ BALANCE SHEET (as of ${today.toISOString().slice(0, 10)}):
 PAYABLES & DEBT:
 - Accounts payable (we owe suppliers): ${fmtMVR(ap.reduce((s, a) => s + Math.max(a.balanceCents, 0), 0))}
 - Loans payable outstanding: ${fmtMVR(loans.filter((l) => l.direction === 'PAYABLE').reduce((s, l) => s + Math.max(l.remainingPrincipalCents, 0), 0))}
-- Loan installments overdue now: ${overdueInstallments.length ? overdueInstallments.map((i) => `${fmtMVR(i.principalCents - i.paidPrincipalCents + i.interestCents - i.paidInterestCents)} due ${i.dueDate.toISOString().slice(0, 10)}`).join('; ') : 'none'}
+- Loan installments overdue now: ${overdueInstallments.length ? overdueInstallments.map((i) => `${fmtMVR(n(i.principalCents) - n(i.paidPrincipalCents) + n(i.interestCents) - n(i.paidInterestCents))} due ${i.dueDate.toISOString().slice(0, 10)}`).join('; ') : 'none'}
 
 RECEIVABLES DETAIL (top, by customer):
 ${overdueAR.map((a) => `  - ${a.name} (${a.type.toLowerCase()}): ${fmtMVR(a.balanceCents)}`).join('\n') || '  (none open)'}

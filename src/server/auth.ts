@@ -27,7 +27,14 @@ export function verifyPassword(password: string, stored: string): boolean {
 // In production a real NEXTAUTH_SECRET is mandatory — the dev fallback is
 // guessable and must never sign production sessions.
 const SECRET = process.env.NEXTAUTH_SECRET || 'sfg-finance-local-secret-change-me-in-production';
-if (process.env.NODE_ENV === 'production' && !process.env.NEXTAUTH_SECRET) {
+// Enforce the secret when the server actually RUNS in production — but not
+// during `next build` page-data collection (NEXT_PHASE), where no runtime
+// secrets exist yet. The Docker/Railway start command still fails fast.
+if (
+  process.env.NODE_ENV === 'production' &&
+  process.env.NEXT_PHASE !== 'phase-production-build' &&
+  !process.env.NEXTAUTH_SECRET
+) {
   throw new Error(
     'NEXTAUTH_SECRET is not set. Generate one (e.g. `openssl rand -base64 32`) ' +
       'and add it to the environment before starting in production.'

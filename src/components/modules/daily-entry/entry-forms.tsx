@@ -74,6 +74,52 @@ export function BankPicker({ value, onChange, label }: { value: string; onChange
   );
 }
 
+
+// ---------- currency (MVR / USD) ----------
+export function rateBpOf(rate: string): number | undefined {
+  if (!rate.trim()) return undefined;
+  const v = parseFloat(rate.replace(',', '.'));
+  return isFinite(v) && v > 0 ? Math.round(v * 10000) : undefined;
+}
+
+export function CurrencyPicker({ value, onChange, rate, onRate, label }: {
+  value: string;
+  onChange: (v: string) => void;
+  rate: string;
+  onRate: (v: string) => void;
+  label?: string;
+}) {
+  const { data } = useApi<{ rates: { id: string; date: string; rateBp: number }[] }>('/api/fx?view=rates');
+  const latest = data?.rates?.[0];
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      <div>
+        <FieldLabel hint={value === 'USD' ? 'Amounts on this form are entered in USD and converted to MVR (the book currency) at the rate below.' : 'The books are kept in MVR. Choose USD only for dollar deals.'}>
+          {label ?? 'Currency'}
+        </FieldLabel>
+        <OptionsSelect
+          value={value}
+          onChange={onChange}
+          options={[
+            { value: 'MVR', label: 'MVR — Rufiyaa' },
+            { value: 'USD', label: 'USD — US Dollar' },
+          ]}
+        />
+      </div>
+      {value === 'USD' ? (
+        <div>
+          <FieldLabel hint={latest ? `Latest saved rate ${(latest.rateBp / 10000).toFixed(4)} — leave blank to use it. Manage rates in Settings → Exchange rates.` : 'No rate saved yet — enter one, or add it in Settings → Exchange rates.'}>
+            Rate (MVR per 1 USD)
+          </FieldLabel>
+          <Input value={rate} onChange={(e) => onRate(e.target.value)} placeholder={latest ? (latest.rateBp / 10000).toFixed(4) : 'e.g. 15.42'} inputMode="decimal" />
+        </div>
+      ) : (
+        <div />
+      )}
+    </div>
+  );
+}
+
 function Notes({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
     <div>
@@ -188,11 +234,14 @@ export function IncomeForm({ onDone }: EntryFormProps) {
   const [externalRef, setExternalRef] = useState('');
   const [division, setDivision] = useState('');
   const [scope, setScope] = useState('DIVISION');
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
   const payload = () => ({
     date: new Date(date),
     bankAccountId: bank || undefined,
     amountCents: centsOf(amount) ?? 0,
     incomeAccountId: accountId || undefined,
+    currency: cur, fxRateBp: rateBpOf(rate),
     description,
     externalRef: externalRef || null,
     divisionId: scope === 'DIVISION' ? division || null : null,
@@ -227,6 +276,7 @@ export function IncomeForm({ onDone }: EntryFormProps) {
         <FieldLabel hint="Your own reference number, if any.">Reference</FieldLabel>
         <Input value={externalRef} onChange={(e) => setExternalRef(e.target.value)} />
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Debit', value: `${fmtMVR(centsOf(amount) ?? 0)} → selected cash/bank account` },
@@ -257,10 +307,13 @@ export function ExpenseForm({ onDone }: EntryFormProps) {
   const total = centsOf(amount) ?? 0;
   const paid = tab === 'credit' ? 0 : Math.min(centsOf(paidNow) ?? total, total);
   const credit = total - paid;
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
   const payload = () => ({
     date: new Date(date),
     amountCents: total,
     expenseAccountId: accountId,
+    currency: cur, fxRateBp: rateBpOf(rate),
     bankAccountId: tab === 'cash' ? bank || undefined : null,
     supplierId: tab === 'credit' || credit > 0 ? supplier || undefined : undefined,
     paidNowCents: tab === 'cash' ? paid : 0,
@@ -320,6 +373,7 @@ export function ExpenseForm({ onDone }: EntryFormProps) {
         <FieldLabel hint="Receipt/invoice number from the supplier.">Reference</FieldLabel>
         <Input value={externalRef} onChange={(e) => setExternalRef(e.target.value)} />
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Debit', value: `${fmtMVR(total)} → ${ctx?.accounts.find((a) => a.code === accountId)?.name ?? 'expense'}` },
@@ -359,11 +413,14 @@ export function FishSaleForm({ onDone }: EntryFormProps) {
   const total = totalCents - discountCents;
   const receivedCents = Math.min(centsOf(received) ?? 0, total);
   const onCredit = total - receivedCents;
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
   const payload = () => ({
     date: new Date(date),
     customerId,
     channel,
     tripId: tripId || null,
+    currency: cur, fxRateBp: rateBpOf(rate),
     dueDate: dueDate ? new Date(dueDate) : null,
     discountCents,
     lines: buildLinePayload(lines, 'unitPriceCents'),
@@ -403,7 +460,7 @@ export function FishSaleForm({ onDone }: EntryFormProps) {
         </div>
         <BankPicker value={bank} onChange={setBank} label="Received into" />
       </div>
-      <SpeciesLines lines={lines} setLines={setLines} priceLabel="selling price" />
+      <SpeciesLines lines={lines} setLines={setLines} priceLabel={cur === 'USD' ? `USD selling price` : 'MVR selling price'} />
       <div className="grid gap-2 sm:grid-cols-3">
         <div>
           <FieldLabel>Discount</FieldLabel>
@@ -429,6 +486,7 @@ export function FishSaleForm({ onDone }: EntryFormProps) {
         Generate an invoice for this sale
       </label>
       <Notes value={notes} onChange={setNotes} />
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Sale total (after discount)', value: fmtMVR(total) },
@@ -459,10 +517,13 @@ export function PurchaseForm({ onDone }: EntryFormProps) {
   const total = Math.round(lines.reduce((s, l) => s + ((gramsOf(l.weight) ?? 0) * (centsOf(l.price) ?? 0)) / 1000, 0));
   const paid = Math.min(centsOf(paidNow) ?? total, total);
   const credit = total - paid;
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
   const payload = () => ({
     date: new Date(date),
     supplierId,
     lines: buildLinePayload(lines, 'unitCostCents'),
+    currency: cur, fxRateBp: rateBpOf(rate),
     paidNowCents: paid,
     bankAccountId: paid > 0 ? bank || undefined : null,
     notes,
@@ -483,7 +544,7 @@ export function PurchaseForm({ onDone }: EntryFormProps) {
           <OptionsSelect value={supplierId} onChange={setSupplierId} options={supplierOptions(ctx)} placeholder="Select supplier" />
         </div>
       </div>
-      <SpeciesLines lines={lines} setLines={setLines} priceLabel="cost" />
+      <SpeciesLines lines={lines} setLines={setLines} priceLabel={cur === 'USD' ? `USD cost` : 'MVR cost'} />
       <div className="grid gap-2 sm:grid-cols-2">
         <div>
           <FieldLabel hint="Leave blank to pay everything now.">Paid now</FieldLabel>
@@ -497,6 +558,7 @@ export function PurchaseForm({ onDone }: EntryFormProps) {
         <FieldLabel hint="Supplier invoice / receipt number.">Reference</FieldLabel>
         <Input value={externalRef} onChange={(e) => setExternalRef(e.target.value)} />
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Purchase total', value: fmtMVR(total) },
@@ -716,7 +778,9 @@ export function CustomerPaymentForm({ onDone, fixedCustomer }: EntryFormProps & 
   const [amount, setAmount] = useState('');
   const [bank, setBank] = useState('');
   const [reference, setReference] = useState('');
-  const payload = () => ({ date: new Date(date), customerId, amountCents: centsOf(amount) ?? 0, bankAccountId: bank, reference });
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
+  const payload = () => ({ date: new Date(date), customerId, amountCents: centsOf(amount) ?? 0, bankAccountId: bank, reference, currency: cur, fxRateBp: rateBpOf(rate) });
   const valid = !!customerId && (centsOf(amount) ?? 0) > 0 && !!bank;
   return (
     <div className="space-y-3">
@@ -746,6 +810,7 @@ export function CustomerPaymentForm({ onDone, fixedCustomer }: EntryFormProps & 
         <FieldLabel>Reference</FieldLabel>
         <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="e.g. bank transfer slip no." />
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Debit', value: `${fmtMVR(centsOf(amount) ?? 0)} → selected account` },
@@ -767,7 +832,9 @@ export function SupplierPaymentForm({ onDone, fixedSupplier }: EntryFormProps & 
   const [amount, setAmount] = useState('');
   const [bank, setBank] = useState('');
   const [reference, setReference] = useState('');
-  const payload = () => ({ date: new Date(date), supplierId, amountCents: centsOf(amount) ?? 0, bankAccountId: bank, reference });
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
+  const payload = () => ({ date: new Date(date), supplierId, amountCents: centsOf(amount) ?? 0, bankAccountId: bank, reference, currency: cur, fxRateBp: rateBpOf(rate) });
   const valid = !!supplierId && (centsOf(amount) ?? 0) > 0 && !!bank;
   return (
     <div className="space-y-3">
@@ -792,6 +859,7 @@ export function SupplierPaymentForm({ onDone, fixedSupplier }: EntryFormProps & 
         <FieldLabel>Reference</FieldLabel>
         <Input value={reference} onChange={(e) => setReference(e.target.value)} />
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Debit', value: `${fmtMVR(centsOf(amount) ?? 0)} → Accounts Payable (allocated FIFO to open invoices)` },
@@ -816,11 +884,14 @@ export function LoanReceivedForm({ onDone }: EntryFormProps) {
   const [shortTerm, setShortTerm] = useState(true);
   const [bank, setBank] = useState('');
   const [notes, setNotes] = useState('');
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
   const payload = () => ({
     date: new Date(date),
     startDate: new Date(date),
     counterparty: counterparty.trim(),
     principalCents: centsOf(principal) ?? 0,
+    currency: cur, fxRateBp: rateBpOf(rate),
     interestBp: Math.round((parseFloat(interest) || 0) * 100),
     termMonths: parseInt(term, 10) || 0,
     installmentEvery: parseInt(every, 10) || 1,
@@ -872,6 +943,7 @@ export function LoanReceivedForm({ onDone }: EntryFormProps) {
         </div>
       </div>
       <Notes value={notes} onChange={setNotes} placeholder="Purpose, agreement details" />
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Debit', value: `${fmtMVR(p)} → bank account` },
@@ -896,12 +968,15 @@ export function LoanIssuedForm({ onDone }: EntryFormProps) {
   const [term, setTerm] = useState('6');
   const [bank, setBank] = useState('');
   const [notes, setNotes] = useState('');
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
   const payload = () => ({
     date: new Date(date),
     startDate: new Date(date),
     counterparty: counterparty.trim(),
     customerId: customerId || null,
     principalCents: centsOf(principal) ?? 0,
+    currency: cur, fxRateBp: rateBpOf(rate),
     interestBp: Math.round((parseFloat(interest) || 0) * 100),
     termMonths: parseInt(term, 10) || 0,
     installmentEvery: 1,
@@ -944,6 +1019,7 @@ export function LoanIssuedForm({ onDone }: EntryFormProps) {
         </div>
       </div>
       <Notes value={notes} onChange={setNotes} placeholder="Agreement details" />
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Debit', value: `${fmtMVR(p)} → Loans Receivable (1260)` },
@@ -965,7 +1041,9 @@ export function LoanRepaymentForm({ onDone, loanId, direction, loanNo }: EntryFo
   const [interest, setInterest] = useState('');
   const [bank, setBank] = useState('');
   const [reference, setReference] = useState('');
-  const payload = () => ({ loanId: id, date: new Date(date), principalCents: centsOf(principal) ?? 0, interestCents: centsOf(interest) ?? 0, bankAccountId: bank, reference });
+  const [cur, setCur] = useState('MVR');
+  const [rate, setRate] = useState('');
+  const payload = () => ({ loanId: id, date: new Date(date), principalCents: centsOf(principal) ?? 0, interestCents: centsOf(interest) ?? 0, bankAccountId: bank, reference, currency: cur, fxRateBp: rateBpOf(rate) });
   const valid = !!id && (centsOf(principal) ?? 0) + (centsOf(interest) ?? 0) > 0 && !!bank;
   return (
     <div className="space-y-3">
@@ -995,6 +1073,7 @@ export function LoanRepaymentForm({ onDone, loanId, direction, loanNo }: EntryFo
         <FieldLabel>Reference</FieldLabel>
         <Input value={reference} onChange={(e) => setReference(e.target.value)} />
       </div>
+      <CurrencyPicker value={cur} onChange={setCur} rate={rate} onRate={setRate} />
       <ReviewRow
         items={[
           { label: 'Principal', value: `${fmtMVR(centsOf(principal) ?? 0)} → loan balance` },

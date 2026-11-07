@@ -1,8 +1,13 @@
 import type { Prisma } from '@prisma/client';
+import { n } from '@/lib/bigmoney';
 import type { LineSpec } from '../accounting/engine';
+import { fxToBase } from '../accounting/fx';
 
 // SFG — shared posting context & helpers. All posting services run inside a
 // single db.$transaction; every helper takes the tx client from ctx.
+//
+// Money columns are 64-bit (BigInt): values read from the database are
+// converted to JS numbers with n() exactly once, at the boundary below.
 
 export interface PostCtx {
   tx: Prisma.TransactionClient;
@@ -14,6 +19,7 @@ export interface BankRef {
   id: string;
   name: string;
   glAccountId: string;
+  currency: string;
 }
 
 export class PostingError extends Error {
@@ -29,7 +35,16 @@ export interface AccountMap {
   byCategory: Record<string, { id: string; code: string; name: string; type: string; category: string }[]>;
 }
 
+// one-shot per process: older databases miss newer system accounts (e.g. the
+// FX accounts) — add them idempotently before the first posting needs them
+let coaEnsured = false;
+
 export async function loadAccounts(ctx: PostCtx): Promise<AccountMap> {
+  if (!coaEnsured) {
+    const { ensureSystemAccounts } = await import('../accounting/coa');
+    await ensureSystemAccounts(ctx.tx);
+    coaEnsured = true;
+  }
   const rows = await ctx.tx.account.findMany({ where: { isActive: true } });
   const byCode: AccountMap['byCode'] = {};
   const byCategory: AccountMap['byCategory'] = {};
@@ -61,7 +76,7 @@ export async function bankRef(ctx: PostCtx, bankAccountId?: string | null, requi
   const ba = await ctx.tx.bankAccount.findUnique({ where: { id: bankAccountId } });
   if (!ba || !ba.isActive) throw new PostingError('Cash/bank account not found or inactive.');
   if (!ba.accountId) throw new PostingError(`Bank account "${ba.name}" has no GL account. Re-run setup.`);
-  return { id: ba.id, name: ba.name, glAccountId: ba.accountId };
+  return { id: ba.id, name: ba.name, glAccountId: ba.accountId, currency: ba.currency };
 }
 
 // ---------- parties ----------
@@ -91,11 +106,11 @@ export async function stockState(ctx: PostCtx, speciesId: string): Promise<Stock
   for (const m of moves) {
     if (m.direction === 'IN') {
       w += m.weightG;
-      v += m.totalCostCents;
+      v += n(m.totalCostCents);
     } else {
       // OUT / SPOIL / ADJUST at the cost recorded on the move
       w -= m.weightG;
-      v -= m.totalCostCents;
+      v -= n(m.totalCostCents);
     }
   }
   return {
@@ -187,39 +202,62 @@ export async function addStock(
 }
 
 // ---------- FIFO allocation: customer payments -> open credit sales ----------
+// Currency-aware: a USD payment settles USD-denominated credit sales by their
+// USD amount (releasing AR at each sale's booking rate and recognising the
+// realized FX difference), then settles MVR sales by MVR book value. A MVR
+// payment settles everything by MVR book value (USD sales' USD outstanding is
+// reduced by the MVR amount converted at the sale's booking rate).
 export interface AllocationResult {
-  allocations: { saleId: string; invoiceId?: string; amountCents: number }[];
+  allocations: { saleId: string; invoiceId?: string; amountCents: number; fcAmountCents?: number }[];
   unallocatedCents: number;
+  /** realized FX gain(+)/loss(−) from settling USD receivables at today's rate */
+  fxDeltaCents: number;
 }
 
 export async function allocateCustomerPayment(
   ctx: PostCtx,
-  args: { paymentTxId: string; customerId: string; amountCents: number; date: Date }
+  args: {
+    paymentTxId: string;
+    customerId: string;
+    amountCents: number; // MVR book value of the payment
+    date: Date;
+    /** when the payment itself was received in USD */
+    fcPaidCents?: number | null;
+    fxRateBp?: number | null; // rate at payment date
+  }
 ): Promise<AllocationResult> {
   const open = await ctx.tx.sale.findMany({
     where: { customerId: args.customerId, status: 'POSTED', onCreditCents: { gt: 0 } },
     orderBy: { date: 'asc' },
   });
-  let remaining = args.amountCents;
+  const rateNow = args.fcPaidCents != null ? args.fxRateBp ?? 0 : 0;
+  let remainingMvr = args.amountCents;
+  let remainingFc = args.fcPaidCents ?? 0;
   const allocations: AllocationResult['allocations'] = [];
-  for (const s of open) {
-    if (remaining <= 0) break;
-    const openAmt = s.onCreditCents - s.allocatedCents;
-    if (openAmt <= 0) continue;
-    const take = Math.min(openAmt, remaining);
+  let fxDelta = 0;
+
+  const applyToSale = async (
+    s: (typeof open)[number],
+    bookRelease: number,
+    fcAmount: number | null,
+    cashPortionMvr: number
+  ) => {
     await ctx.tx.sale.update({
       where: { id: s.id },
-      data: { allocatedCents: { increment: take } },
+      data: {
+        allocatedCents: { increment: bookRelease },
+        ...(fcAmount != null && s.currency === 'USD' ? { fcAllocatedCents: { increment: fcAmount } } : {}),
+      },
     });
     if (s.invoiceId) {
       const inv = await ctx.tx.invoice.findUnique({ where: { id: s.invoiceId } });
       if (inv && inv.status !== 'VOID') {
-        const newPaid = inv.paidCents + take;
+        const newPaid = n(inv.paidCents) + bookRelease;
         await ctx.tx.invoice.update({
           where: { id: inv.id },
           data: {
             paidCents: newPaid,
-            status: newPaid >= inv.totalCents ? 'PAID' : newPaid > 0 ? 'PARTIAL' : inv.status,
+            status: newPaid >= n(inv.totalCents) ? 'PAID' : newPaid > 0 ? 'PARTIAL' : inv.status,
           },
         });
       }
@@ -230,14 +268,56 @@ export async function allocateCustomerPayment(
         paymentTxId: args.paymentTxId,
         saleId: s.id,
         invoiceId: s.invoiceId ?? null,
-        amountCents: take,
+        amountCents: bookRelease,
+        fcCents: fcAmount,
         isDemo: ctx.isDemo,
       },
     });
-    allocations.push({ saleId: s.id, invoiceId: s.invoiceId ?? undefined, amountCents: take });
-    remaining -= take;
+    allocations.push({ saleId: s.id, invoiceId: s.invoiceId ?? undefined, amountCents: bookRelease, fcAmountCents: fcAmount ?? undefined });
+    remainingMvr -= cashPortionMvr;
+    if (fcAmount != null) remainingFc -= fcAmount;
+  };
+
+  // pass 1 — USD-denominated sales, settled by USD amount when the payment is USD
+  if (remainingFc > 0) {
+    for (const s of open) {
+      if (remainingFc <= 0) break;
+      if (s.currency !== 'USD' || s.fxRateBp == null) continue;
+      const fcOpen = n(s.fcOnCreditCents) - n(s.fcAllocatedCents);
+      if (fcOpen <= 0) continue;
+      const takeFc = Math.min(fcOpen, remainingFc);
+      const bookRelease = Number(fxToBase(takeFc, s.fxRateBp));
+      const cashPortion = args.fcPaidCents != null ? Number(fxToBase(takeFc, rateNow)) : bookRelease;
+      fxDelta += cashPortion - bookRelease;
+      await applyToSale(s, bookRelease, takeFc, cashPortion);
+    }
   }
-  return { allocations, unallocatedCents: Math.max(remaining, 0) };
+
+  // pass 2 — every remaining open credit sale, settled by MVR book value
+  for (const s of open) {
+    if (remainingMvr <= 0) break;
+    if (s.currency === 'USD' && s.fxRateBp != null && remainingFc > 0) {
+      // a USD payment still has USD left but this USD sale is exhausted above
+      const fcOpen = n(s.fcOnCreditCents) - n(s.fcAllocatedCents);
+      if (fcOpen > 0) continue; // handled (or skipped) in pass 1
+    }
+    const openAmt = n(s.onCreditCents) - n(s.allocatedCents);
+    if (openAmt <= 0) continue;
+    const take = Math.min(openAmt, remainingMvr);
+    // for a USD sale settled with MVR money, reduce the USD outstanding by the
+    // MVR book release converted back at the sale's booking rate
+    let fcTake: number | null = null;
+    if (s.currency === 'USD' && s.fxRateBp != null) {
+      fcTake = Math.round((take * 10000) / s.fxRateBp);
+    }
+    await applyToSale(s, take, fcTake, take);
+  }
+
+  return {
+    allocations,
+    unallocatedCents: Math.max(remainingMvr, 0),
+    fxDeltaCents: fxDelta,
+  };
 }
 
 /** undo allocations of a payment (used by reversal) */
@@ -245,15 +325,26 @@ export async function deallocatePayment(ctx: PostCtx, paymentTxId: string): Prom
   const rows = await ctx.tx.allocation.findMany({ where: { paymentTxId, kind: 'AR' } });
   for (const r of rows) {
     if (r.saleId) {
-      await ctx.tx.sale.update({ where: { id: r.saleId }, data: { allocatedCents: { decrement: r.amountCents } } });
+      const s = await ctx.tx.sale.findUnique({ where: { id: r.saleId } });
+      const bookRelease = n(r.amountCents);
+      await ctx.tx.sale.update({
+        where: { id: r.saleId },
+        data: {
+          allocatedCents: { decrement: bookRelease },
+          ...(r.fcCents != null && s?.currency === 'USD' ? { fcAllocatedCents: { decrement: n(r.fcCents) } } : {}),
+        },
+      });
     }
     if (r.invoiceId) {
       const inv = await ctx.tx.invoice.findUnique({ where: { id: r.invoiceId } });
       if (inv) {
-        const newPaid = Math.max(inv.paidCents - r.amountCents, 0);
+        const newPaid = Math.max(n(inv.paidCents) - n(r.amountCents), 0);
         await ctx.tx.invoice.update({
           where: { id: inv.id },
-          data: { paidCents: newPaid, status: newPaid >= inv.totalCents && inv.totalCents > 0 ? 'PAID' : newPaid > 0 ? 'PARTIAL' : 'ISSUED' },
+          data: {
+            paidCents: newPaid,
+            status: newPaid >= n(inv.totalCents) && n(inv.totalCents) > 0 ? 'PAID' : newPaid > 0 ? 'PARTIAL' : 'ISSUED',
+          },
         });
       }
     }
@@ -264,36 +355,95 @@ export async function deallocatePayment(ctx: PostCtx, paymentTxId: string): Prom
 // ---------- FIFO allocation: supplier payments -> open credit transactions ----------
 export async function allocateSupplierPayment(
   ctx: PostCtx,
-  args: { paymentTxId: string; supplierId: string; amountCents: number }
+  args: {
+    paymentTxId: string;
+    supplierId: string;
+    amountCents: number; // MVR book value of the payment
+    /** when the payment itself was made in USD */
+    fcPaidCents?: number | null;
+    fxRateBp?: number | null;
+  }
 ): Promise<AllocationResult> {
   // open AP = credit transactions with this supplier (they have method 'Credit')
   const open = await ctx.tx.transaction.findMany({
     where: { supplierId: args.supplierId, status: 'POSTED' },
     orderBy: { date: 'asc' },
   });
-  let remaining = args.amountCents;
+  const rateNow = args.fcPaidCents != null ? args.fxRateBp ?? 0 : 0;
+  let remainingMvr = args.amountCents;
+  let remainingFc = args.fcPaidCents ?? 0;
   const allocations: AllocationResult['allocations'] = [];
-  for (const t of open) {
-    if (remaining <= 0) break;
-    if (t.method !== 'Credit' || !t.supplierId) continue;
-    const existing = await ctx.tx.allocation.findMany({ where: { txId: t.id, kind: 'AP' } });
-    const allocated = existing.reduce((s, r) => s + r.amountCents, 0);
-    const openAmt = t.amountCents - allocated;
-    if (openAmt <= 0) continue;
-    const take = Math.min(openAmt, remaining);
+  let fxDelta = 0;
+
+  const applyToTx = async (
+    t: (typeof open)[number],
+    bookRelease: number,
+    fcAmount: number | null,
+    cashPortionMvr: number
+  ) => {
     await ctx.tx.allocation.create({
       data: {
         kind: 'AP',
         paymentTxId: args.paymentTxId,
         txId: t.id,
-        amountCents: take,
+        amountCents: bookRelease,
+        fcCents: fcAmount,
         isDemo: ctx.isDemo,
       },
     });
-    allocations.push({ saleId: t.id, amountCents: take });
-    remaining -= take;
+    allocations.push({ saleId: t.id, amountCents: bookRelease, fcAmountCents: fcAmount ?? undefined });
+    remainingMvr -= cashPortionMvr;
+    if (fcAmount != null) remainingFc -= fcAmount;
+  };
+
+  const openMvrOf = async (t: (typeof open)[number]) => {
+    const existing = await ctx.tx.allocation.findMany({ where: { txId: t.id, kind: 'AP' } });
+    const allocated = existing.reduce((s, r) => s + n(r.amountCents), 0);
+    return n(t.amountCents) - allocated;
+  };
+  const openFcOf = async (t: (typeof open)[number]) => {
+    const existing = await ctx.tx.allocation.findMany({ where: { txId: t.id, kind: 'AP' } });
+    const allocated = existing.reduce((s, r) => s + n(r.fcCents), 0);
+    return n(t.fcAmountCents) - allocated;
+  };
+
+  // pass 1 — USD-denominated credit purchases, settled by USD when paying USD
+  if (remainingFc > 0) {
+    for (const t of open) {
+      if (remainingFc <= 0) break;
+      if (t.method !== 'Credit' || !t.supplierId) continue;
+      if (t.currency !== 'USD' || t.fxRateBp == null) continue;
+      const fcOpen = await openFcOf(t);
+      if (fcOpen <= 0) continue;
+      const takeFc = Math.min(fcOpen, remainingFc);
+      const bookRelease = Number(fxToBase(takeFc, t.fxRateBp));
+      const cashPortion = args.fcPaidCents != null ? Number(fxToBase(takeFc, rateNow)) : bookRelease;
+      // payable side: releasing book below the cash paid is a LOSS, so the
+      // gain-signed delta is bookRelease − cashPortion
+      fxDelta += bookRelease - cashPortion;
+      await applyToTx(t, bookRelease, takeFc, cashPortion);
+    }
   }
-  return { allocations, unallocatedCents: Math.max(remaining, 0) };
+
+  // pass 2 — remaining open credit, settled by MVR book value
+  for (const t of open) {
+    if (remainingMvr <= 0) break;
+    if (t.method !== 'Credit' || !t.supplierId) continue;
+    if (t.currency === 'USD' && t.fxRateBp != null && remainingFc > 0) {
+      const fcOpen = await openFcOf(t);
+      if (fcOpen > 0) continue;
+    }
+    const openAmt = await openMvrOf(t);
+    if (openAmt <= 0) continue;
+    const take = Math.min(openAmt, remainingMvr);
+    let fcTake: number | null = null;
+    if (t.currency === 'USD' && t.fxRateBp != null) {
+      fcTake = Math.round((take * 10000) / t.fxRateBp);
+    }
+    await applyToTx(t, take, fcTake, take);
+  }
+
+  return { allocations, unallocatedCents: Math.max(remainingMvr, 0), fxDeltaCents: fxDelta };
 }
 
 export async function deallocateSupplierPayment(ctx: PostCtx, paymentTxId: string): Promise<void> {
@@ -346,14 +496,14 @@ export async function applyLoanPayment(
   let i = args.interestCents;
   for (const r of rows) {
     if (p <= 0 && i <= 0) break;
-    const openP = r.principalCents - r.paidPrincipalCents;
-    const openI = r.interestCents - r.paidInterestCents;
+    const openP = n(r.principalCents) - n(r.paidPrincipalCents);
+    const openI = n(r.interestCents) - n(r.paidInterestCents);
     const takeP = Math.min(openP, p);
     const takeI = Math.min(openI, i);
     if (takeP > 0 || takeI > 0) {
-      const np = r.paidPrincipalCents + takeP;
-      const ni = r.paidInterestCents + takeI;
-      const paid = np >= r.principalCents && ni >= r.interestCents;
+      const np = n(r.paidPrincipalCents) + takeP;
+      const ni = n(r.paidInterestCents) + takeI;
+      const paid = np >= n(r.principalCents) && ni >= n(r.interestCents);
       await ctx.tx.loanInstallment.update({
         where: { id: r.id },
         data: {
@@ -378,17 +528,17 @@ export async function undoLoanPayment(
   let i = args.interestCents;
   for (const r of rows) {
     if (p <= 0 && i <= 0) break;
-    const takeP = Math.min(r.paidPrincipalCents, p);
-    const takeI = Math.min(r.paidInterestCents, i);
+    const takeP = Math.min(n(r.paidPrincipalCents), p);
+    const takeI = Math.min(n(r.paidInterestCents), i);
     if (takeP > 0 || takeI > 0) {
-      const np = r.paidPrincipalCents - takeP;
-      const ni = r.paidInterestCents - takeI;
+      const np = n(r.paidPrincipalCents) - takeP;
+      const ni = n(r.paidInterestCents) - takeI;
       await ctx.tx.loanInstallment.update({
         where: { id: r.id },
         data: {
           paidPrincipalCents: np,
           paidInterestCents: ni,
-          status: np <= 0 && ni <= 0 ? 'PENDING' : np >= r.principalCents && ni >= r.interestCents ? 'PAID' : 'PARTIAL',
+          status: np <= 0 && ni <= 0 ? 'PENDING' : np >= n(r.principalCents) && ni >= n(r.interestCents) ? 'PAID' : 'PARTIAL',
         },
       });
     }
@@ -402,13 +552,14 @@ export async function loanBalance(ctx: PostCtx, loanId: string) {
   if (!loan) throw new PostingError('Loan not found.');
   const pays = await ctx.tx.loanPayment.findMany({ where: { loanId } });
   const installments = await ctx.tx.loanInstallment.findMany({ where: { loanId } });
-  const paidPrincipal = pays.reduce((s, p) => s + p.principalCents, 0);
-  const paidInterest = pays.reduce((s, p) => s + p.interestCents, 0);
-  const scheduledInterest = installments.reduce((s, r) => s + r.interestCents, 0);
+  const paidPrincipal = pays.reduce((s, p) => s + n(p.principalCents), 0);
+  const paidInterest = pays.reduce((s, p) => s + n(p.interestCents), 0);
+  const scheduledInterest = installments.reduce((s, r) => s + n(r.interestCents), 0);
+  const principal = n(loan.principalCents);
   return {
     loan,
     scheduledInterestCents: scheduledInterest,
-    remainingPrincipalCents: loan.principalCents - paidPrincipal,
+    remainingPrincipalCents: principal - paidPrincipal,
     remainingInterestCents: Math.max(scheduledInterest - paidInterest, 0),
     paidPrincipalCents: paidPrincipal,
     paidInterestCents: paidInterest,
@@ -416,36 +567,40 @@ export async function loanBalance(ctx: PostCtx, loanId: string) {
 }
 
 // ---------- transaction wrapper ----------
-export async function finalizeTransaction(
-  ctx: PostCtx,
-  existingId: string | null | undefined,
-  data: {
-    date: Date;
-    type: string;
-    amountCents: number;
-    description: string;
-    method?: string | null;
-    bankAccountId?: string | null;
-    divisionId?: string | null;
-    divisionScope?: string;
-    category?: string | null;
-    customerId?: string | null;
-    supplierId?: string | null;
-    loanId?: string | null;
-    shipmentId?: string | null;
-    tripId?: string | null;
-    saleId?: string | null;
-    invoiceId?: string | null;
-    externalRef?: string | null;
-    requiresDoc: boolean;
-    journalEntryId?: string | null;
-    payloadJson?: string | null;
-  }
-) {
+export interface FinalizeTxData {
+  date: Date;
+  type: string;
+  amountCents: number; // MVR book value
+  description: string;
+  method?: string | null;
+  bankAccountId?: string | null;
+  divisionId?: string | null;
+  divisionScope?: string;
+  category?: string | null;
+  customerId?: string | null;
+  supplierId?: string | null;
+  loanId?: string | null;
+  shipmentId?: string | null;
+  tripId?: string | null;
+  saleId?: string | null;
+  invoiceId?: string | null;
+  externalRef?: string | null;
+  requiresDoc: boolean;
+  journalEntryId?: string | null;
+  payloadJson?: string | null;
+  currency?: string;
+  fcAmountCents?: number | null;
+  fxRateBp?: number | null;
+}
+
+export async function finalizeTransaction(ctx: PostCtx, existingId: string | null | undefined, data: FinalizeTxData) {
   const common = {
     date: data.date,
     type: data.type,
     amountCents: data.amountCents,
+    currency: data.currency ?? 'MVR',
+    fcAmountCents: data.fcAmountCents ?? null,
+    fxRateBp: data.fxRateBp ?? null,
     description: data.description,
     method: data.method ?? null,
     bankAccountId: data.bankAccountId ?? null,
@@ -479,27 +634,7 @@ export async function finalizeTransaction(
 /** create a DRAFT transaction holding its payload for later review/post */
 export async function createDraftTransaction(
   ctx: PostCtx,
-  data: {
-    date: Date;
-    type: string;
-    amountCents: number;
-    description: string;
-    method?: string | null;
-    bankAccountId?: string | null;
-    divisionId?: string | null;
-    divisionScope?: string;
-    category?: string | null;
-    customerId?: string | null;
-    supplierId?: string | null;
-    loanId?: string | null;
-    shipmentId?: string | null;
-    tripId?: string | null;
-    saleId?: string | null;
-    invoiceId?: string | null;
-    externalRef?: string | null;
-    requiresDoc: boolean;
-    payload: unknown;
-  }
+  data: FinalizeTxData & { payload: unknown }
 ) {
   const { nextRef } = await import('../refs');
   const ref = await nextRef(ctx.tx, 'TX', data.date);
@@ -509,6 +644,9 @@ export async function createDraftTransaction(
       date: data.date,
       type: data.type,
       amountCents: data.amountCents,
+      currency: data.currency ?? 'MVR',
+      fcAmountCents: data.fcAmountCents ?? null,
+      fxRateBp: data.fxRateBp ?? null,
       description: data.description,
       method: data.method ?? null,
       bankAccountId: data.bankAccountId ?? null,

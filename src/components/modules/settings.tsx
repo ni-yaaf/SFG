@@ -25,8 +25,13 @@ export function SettingsModule() {
 
   const { data: lastTest, refresh: refreshTest } = useApi<{ last: { passed: number; failed: number; durationMs: number; ts: string; resultsJson: string } | null }>('/api/selftest');
   const { data: audit, refresh: refreshAudit } = useApi<{ rows: { id: string; ts: string; actor: string; action: string; entity: string; summary: string }[] }>('/api/audit');
+  const { data: rates, refresh: refreshRates } = useApi<{ rates: { id: string; date: string; rateBp: number; source: string }[] }>('/api/fx?view=rates');
   const [tab, setTab] = useState('company');
   const [busy, setBusy] = useState(false);
+
+  // exchange rate form
+  const [fxDate, setFxDate] = useState(new Date().toISOString().slice(0, 10));
+  const [fxRate, setFxRate] = useState('');
 
   // company form
   const [company, setCompany] = useState<Record<string, string>>({});
@@ -55,7 +60,7 @@ export function SettingsModule() {
           <TabsList className="w-full flex-wrap h-auto">
             {[
               ['company', 'Company'], ['thresholds', 'Thresholds & reminders'], ['security', 'Security'],
-              ['ai', 'AI analyst'], ['demo', 'Demo data'], ['backup', 'Backup & restore'],
+              ['fx', 'Exchange rates'], ['ai', 'AI analyst'], ['demo', 'Demo data'], ['backup', 'Backup & restore'],
               ['selftest', 'Self-test'], ['audit', 'Audit log'],
             ].map(([v, l]) => (
               <TabsTrigger key={v} value={v} className="text-xs">{l}</TabsTrigger>
@@ -146,6 +151,64 @@ export function SettingsModule() {
             <p className="rounded-lg border p-2 text-[11px] text-muted-foreground">
               Document storage in use: {((settings?.storage.usedBytes ?? 0) / 1024).toFixed(0)} KB of {((settings?.storage.capBytes ?? 0) / 1024 / 1024).toFixed(0)} MB soft cap. Zero paid services are used anywhere in this system.
             </p>
+          </TabsContent>
+
+          <TabsContent value="fx" className="pt-3 space-y-3">
+            <p className="text-xs text-muted-foreground">
+              The books are kept in MVR. USD entries convert at the latest rate on or before their date — add a new rate whenever the market moves. Realized FX differences post to 4210 automatically when USD receivables/payables are settled; USD bank accounts can be revalued to the latest rate (4211) from Reports → FX position.
+            </p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div>
+                <FieldLabel>Date of rate</FieldLabel>
+                <Input type="date" value={fxDate} onChange={(e) => setFxDate(e.target.value)} />
+              </div>
+              <div>
+                <FieldLabel hint="MVR per 1 USD, e.g. 15.42">Rate</FieldLabel>
+                <Input value={fxRate} onChange={(e) => setFxRate(e.target.value)} inputMode="decimal" placeholder="15.42" />
+              </div>
+              <div className="flex items-end">
+                <Button
+                  size="sm"
+                  disabled={!fxRate.trim()}
+                  onClick={async () => {
+                    try {
+                      await api.post('/api/fx', { action: 'addRate', date: fxDate, rate: fxRate });
+                      toast.success('Exchange rate saved.');
+                      setFxRate('');
+                      void refreshRates();
+                    } catch (e) {
+                      toast.error(e instanceof Error ? e.message : 'Failed.');
+                    }
+                  }}
+                >
+                  Save rate
+                </Button>
+              </div>
+            </div>
+            {(rates?.rates ?? []).length === 0 ? (
+              <EmptyState title="No rates recorded" hint="Add the current MVR per USD rate above to enable USD entries." />
+            ) : (
+              <div className="max-h-72 overflow-y-auto sfg-scroll">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-background">
+                    <tr className="border-b text-left text-muted-foreground">
+                      <th className="p-2 font-medium">Date</th>
+                      <th className="p-2 font-medium">MVR per 1 USD</th>
+                      <th className="p-2 font-medium">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(rates?.rates ?? []).map((r) => (
+                      <tr key={r.id} className="border-b">
+                        <td className="p-2 tabular">{r.date.slice(0, 10)}</td>
+                        <td className="p-2 tabular font-medium">{(r.rateBp / 10000).toFixed(4)}</td>
+                        <td className="p-2 text-muted-foreground">{r.source === 'SYSTEM' ? 'self-test / system' : 'manual'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </TabsContent>
 
           <TabsContent value="ai" className="pt-3 space-y-3">
@@ -285,7 +348,7 @@ export function SettingsModule() {
 
           <TabsContent value="selftest" className="pt-3 space-y-3">
             <p className="text-xs text-muted-foreground">
-              17 scenarios covering the PRD §26 requirements — debits equal credits, trial balance, A = L + E, revenue &amp; expense recognition, loans, interest, partial payments, agent settlements, weighted-average inventory, depreciation, reconciliation maths, division allocation, recurring generation, reversals and duplicate detection. All fixtures are fictional and rolled back — nothing touches real data.
+              23 scenarios covering the PRD §26 requirements plus the 2026 audit additions — debits equal credits, trial balance, A = L + E, revenue &amp; expense recognition, loans, interest, partial payments, agent settlements, weighted-average inventory, depreciation, reconciliation maths, division allocation, recurring generation, reversals, duplicate detection, USD sales &amp; payments, realized FX gain and loss, USD bank revaluation, exchange-rate lookup, and 64-bit money beyond MVR 21.47&nbsp;million. All fixtures are fictional and rolled back — nothing touches real data.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button

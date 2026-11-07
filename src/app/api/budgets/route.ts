@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { getIncomeStatement } from '@/server/reports/statements';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/budgets?year= — budget vs actual + forecast
 // POST /api/budgets — upsert a budget row
@@ -24,7 +25,8 @@ export const GET = guard(async (req: NextRequest) => {
   const rows = budgets.map((b) => {
     const acc = accById.get(b.accountId);
     const actual = actualByAccount.get(acc?.code ?? '') ?? 0;
-    const usage = b.targetCents > 0 ? (actual / b.targetCents) * 100 : null;
+    const target = n(b.targetCents);
+    const usage = target > 0 ? (actual / target) * 100 : null;
     return {
       ...b,
       accountCode: acc?.code ?? '?',
@@ -32,7 +34,8 @@ export const GET = guard(async (req: NextRequest) => {
       type: acc?.type ?? '?',
       divisionName: b.divisionId ? divById.get(b.divisionId)?.name ?? null : null,
       actualCents: actual,
-      varianceCents: b.targetCents - actual,
+      targetCents: target,
+      varianceCents: target - actual,
       usagePct: usage,
       warning: usage === null ? null : usage >= 100 ? 'exceeded' : usage >= 90 ? 'near' : null,
     };

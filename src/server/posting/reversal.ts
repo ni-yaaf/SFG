@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { reverseJournal } from '../accounting/engine';
 import { nextRef } from '../refs';
 import { deallocatePayment, deallocateSupplierPayment, stockState, undoLoanPayment, type PostCtx, PostingError } from './core';
+import { n } from '@/lib/bigmoney';
 
 // SFG — reversal engine. Posted transactions are NEVER edited or deleted.
 // A reversal creates a mirrored journal entry (linked both ways) plus a
@@ -164,8 +165,8 @@ async function undoDomainEffects(ctx: PostCtx, t: Transaction) {
             speciesId: c.speciesId,
             direction: 'OUT',
             weightG: c.weightG,
-            unitCostCents: Math.round(c.allocatedCostCents / Math.max(c.weightG / 1000, 1)),
-            totalCostCents: c.allocatedCostCents,
+            unitCostCents: Math.round(n(c.allocatedCostCents) / Math.max(c.weightG / 1000, 1)),
+            totalCostCents: n(c.allocatedCostCents),
             refType: 'REVERSAL',
             refId: t.id,
             memo: `Reversal of ${trip.tripNo}`,
@@ -235,7 +236,12 @@ async function undoDomainEffects(ctx: PostCtx, t: Transaction) {
         if (pay) {
           await ctx.tx.shipment.update({
             where: { id: sh.id },
-            data: { receivedCents: { decrement: pay.amountCents }, outstandingCents: { increment: pay.amountCents } },
+            data: {
+              receivedCents: { decrement: pay.amountCents },
+              outstandingCents: { increment: pay.amountCents },
+              // a USD agent payment also reduced the USD-denominated outstanding
+              ...(sh.currency === 'USD' && t.fcAmountCents != null ? { fcReceivedCents: { decrement: n(t.fcAmountCents) } } : {}),
+            },
           });
           await ctx.tx.shipmentPayment.delete({ where: { id: pay.id } });
         }
@@ -261,7 +267,7 @@ async function undoDomainEffects(ctx: PostCtx, t: Transaction) {
     case 'LOAN_REPAYMENT': {
       const pay = await ctx.tx.loanPayment.findFirst({ where: { transactionId: t.id } });
       if (!pay) throw new PostingError('Loan payment record not found.');
-      await undoLoanPayment(ctx, { loanId: pay.loanId, principalCents: pay.principalCents, interestCents: pay.interestCents });
+      await undoLoanPayment(ctx, { loanId: pay.loanId, principalCents: n(pay.principalCents), interestCents: n(pay.interestCents) });
       const loan = await ctx.tx.loan.findUnique({ where: { id: pay.loanId } });
       if (loan && loan.status === 'SETTLED') {
         await ctx.tx.loan.update({ where: { id: loan.id }, data: { status: 'ACTIVE' } });

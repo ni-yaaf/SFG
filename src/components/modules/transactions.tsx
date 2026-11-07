@@ -23,6 +23,9 @@ interface TxRow {
   date: string;
   type: string;
   amountCents: number;
+  currency: string;
+  fcAmountCents: number | null;
+  fxRateBp: number | null;
   description: string;
   method: string | null;
   status: string;
@@ -151,7 +154,12 @@ export function TransactionsModule() {
                       ) : null}
                     </td>
                     <td className="p-2">{t.method ?? '—'}</td>
-                    <td className="p-2 text-right"><Money cents={t.amountCents} /></td>
+                    <td className="p-2 text-right">
+                      <Money cents={t.amountCents} />
+                      {t.currency === 'USD' && t.fcAmountCents != null ? (
+                        <p className="text-[10px] text-muted-foreground">${(t.fcAmountCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}{t.fxRateBp ? ` @ ${(t.fxRateBp / 10000).toFixed(4)}` : ''}</p>
+                      ) : null}
+                    </td>
                     <td className="p-2"><StatusBadge status={t.status} /></td>
                   </tr>
                 ))}

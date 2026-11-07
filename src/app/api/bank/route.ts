@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { submitEntry } from '@/server/posting/dispatch';
 import { getBankBook } from '@/server/reports/ledger';
 import { nextAccountCode, CASH_BAND, BANK_BAND } from '@/server/accounting/coa';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/bank — accounts with live book balances + recent book entries
 export const GET = guard(async () => {
@@ -17,6 +18,7 @@ export const GET = guard(async () => {
     const books = book.rows.slice(-25).reverse();
     out.push({
       ...a,
+      openingCents: n(a.openingCents),
       bookBalanceCents: book.closing,
       recent: books.map((r) => ({ ...r, memo: r.memo })),
     });
@@ -33,16 +35,18 @@ export const POST = guard(async (req: NextRequest, { session }) => {
     const name = String(body?.name ?? '').trim();
     if (!name) throw new ApiError('Account name is required.');
     const type = body?.type === 'BANK' ? 'BANK' : 'CASH';
+    const currency = body?.currency === 'USD' ? 'USD' : 'MVR';
     const openingCents = Math.max(0, Math.round(Number(body?.openingCents ?? 0)));
     const created = await db.$transaction(async (tx) => {
       const code = await nextAccountCode(tx, type === 'CASH' ? CASH_BAND : BANK_BAND, type);
       const gl = await tx.account.create({
-        data: { code, name, type: 'ASSET', category: type === 'CASH' ? 'CASH' : 'BANK' },
+        data: { code, name: currency === 'USD' ? `${name} (USD)` : name, type: 'ASSET', category: type === 'CASH' ? 'CASH' : 'BANK' },
       });
       const bank = await tx.bankAccount.create({
         data: {
           name,
           type,
+          currency,
           bankName: String(body?.bankName ?? ''),
           accountNo: String(body?.accountNo ?? ''),
           accountId: gl.id,
@@ -66,7 +70,7 @@ export const POST = guard(async (req: NextRequest, { session }) => {
           });
         }
       }
-      await tx.auditLog.create({ data: { actor, action: 'CREATE', entity: 'BankAccount', entityId: bank.id, summary: `Account ${name} (${type}) created` } });
+      await tx.auditLog.create({ data: { actor, action: 'CREATE', entity: 'BankAccount', entityId: bank.id, summary: `Account ${name} (${type}${currency === 'USD' ? ', USD' : ''}) created` } });
       return bank;
     });
     return ok(created, 201);

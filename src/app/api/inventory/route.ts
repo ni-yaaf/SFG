@@ -3,6 +3,7 @@ import { guard, ok, ApiError } from '@/server/api';
 import { db } from '@/lib/db';
 import { submitEntry } from '@/server/posting/dispatch';
 import { getInventoryValuation } from '@/server/reports/ledger';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/inventory — species, live valuation, recent movements
 export const GET = guard(async () => {
@@ -21,13 +22,13 @@ export const GET = guard(async () => {
     if (m.direction === 'IN') {
       const cur = inbound.get(m.speciesId) ?? { kg: 0, cost: 0 };
       cur.kg += m.weightG;
-      cur.cost += m.totalCostCents;
+      cur.cost += n(m.totalCostCents);
       inbound.set(m.speciesId, cur);
     }
     if (m.direction === 'OUT' && m.refType === 'SALE') {
       const cur = sold.get(m.speciesId) ?? { kg: 0, cost: 0, revenue: 0 };
       cur.kg += m.weightG;
-      cur.cost += m.totalCostCents;
+      cur.cost += n(m.totalCostCents);
       sold.set(m.speciesId, cur);
     }
     if (m.direction === 'SPOIL') {
@@ -40,7 +41,7 @@ export const GET = guard(async () => {
     const s = saleById.get(sl.saleId);
     if (!s) continue;
     const cur = sold.get(sl.speciesId) ?? { kg: 0, cost: 0, revenue: 0 };
-    cur.revenue += sl.lineTotalCents;
+    cur.revenue += n(sl.lineTotalCents);
     sold.set(sl.speciesId, cur);
   }
 

@@ -1,6 +1,7 @@
 import { guard, ok } from '@/server/api';
 import { db } from '@/lib/db';
 import { daysBetween } from '@/lib/dates';
+import { n } from '@/lib/bigmoney';
 
 // GET /api/reminders — the full in-app reminder set + obligations calendar.
 // Computed live from the ledger; never depends on external notification services.
@@ -26,7 +27,7 @@ export const GET = guard(async () => {
   for (const i of installments) {
     const l = loanById.get(i.loanId);
     if (!l) continue;
-    const open = i.principalCents - i.paidPrincipalCents + (i.interestCents - i.paidInterestCents);
+    const open = n(i.principalCents) - n(i.paidPrincipalCents) + (n(i.interestCents) - n(i.paidInterestCents));
     if (open <= 0) continue;
     if (i.dueDate < today) {
       items.push({
@@ -53,7 +54,7 @@ export const GET = guard(async () => {
   const sales = await db.sale.findMany({ where: { status: 'POSTED', onCreditCents: { gt: 0 } } });
   const custById = new Map((await db.customer.findMany()).map((c) => [c.id, c]));
   for (const s of sales) {
-    const open = s.onCreditCents - s.allocatedCents;
+    const open = n(s.onCreditCents) - n(s.allocatedCents);
     if (open <= 0) continue;
     const overdue = s.dueDate ? s.dueDate < today : daysBetween(s.date, today) > (settings?.arOverdueDays ?? 30);
     if (overdue) {
@@ -86,7 +87,7 @@ export const GET = guard(async () => {
         key: `shp-${s.id}-out`,
         severity: 'overdue',
         title: `Agent payment outstanding — ${custById.get(s.agentId)?.name ?? '?'}`,
-        detail: `MVR ${(s.outstandingCents / 100).toFixed(2)} outstanding on ${s.shipNo}`,
+        detail: `MVR ${(n(s.outstandingCents) / 100).toFixed(2)} outstanding on ${s.shipNo}`,
         date: s.dueDate,
         link: 'shipments',
       });
@@ -97,9 +98,9 @@ export const GET = guard(async () => {
   const creditTx = await db.transaction.findMany({ where: { status: 'POSTED', method: 'Credit', supplierId: { not: null } } });
   const allocs = await db.allocation.findMany({ where: { kind: 'AP' } });
   const allocByTx = new Map<string, number>();
-  for (const a of allocs) if (a.txId) allocByTx.set(a.txId, (allocByTx.get(a.txId) ?? 0) + a.amountCents);
+  for (const a of allocs) if (a.txId) allocByTx.set(a.txId, (allocByTx.get(a.txId) ?? 0) + n(a.amountCents));
   for (const t of creditTx) {
-    const open = t.amountCents - (allocByTx.get(t.id) ?? 0);
+    const open = n(t.amountCents) - (allocByTx.get(t.id) ?? 0);
     if (open <= 0) continue;
     if (daysBetween(t.date, today) > (settings?.notifySupplierDays ?? 7)) {
       items.push({
@@ -150,7 +151,7 @@ export const GET = guard(async () => {
         key: `inv-${i.id}`,
         severity: i.dueDate < today ? 'overdue' : 'soon',
         title: `Invoice ${i.invoiceNo} ${i.dueDate < today ? 'overdue' : 'due soon'}`,
-        detail: `MVR ${(i.totalCents - i.paidCents).toFixed(2) ? 'MVR ' + ((i.totalCents - i.paidCents) / 100).toFixed(2) : ''} open`,
+        detail: `${'MVR ' + ((n(i.totalCents) - n(i.paidCents)) / 100).toFixed(2)} open`,
         date: i.dueDate,
         link: 'invoices',
       });
