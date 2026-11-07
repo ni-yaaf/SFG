@@ -1,0 +1,184 @@
+SFG round 5 verification — executed against repo commit b84e4c7
+Produced: 2026-11-07 13:38:02Z
+Target: the LIVE dev server at http://localhost:3000 (the app as the user runs it)
+Isolation: the self-test runs in ONE database transaction that is ALWAYS rolled back — nothing is written.
+
+=== $ node scripts/run-selftest.mjs http://localhost:3000 ===
+signed in as [redacted]
+
+26 passed, 0 failed in 1626ms (HTTP roundtrip 1934ms)
+
+PASS  Debit and credit equality
+PASS  Trial balance
+PASS  Balance sheet equation (A = L + E)
+PASS  Revenue recognition (fish sale)
+PASS  Expense recognition
+PASS  Loan disbursement (received)
+PASS  Loan principal repayment is not an operating expense
+PASS  Interest accounting (both directions)
+PASS  Partial customer payments
+PASS  Agent settlements
+PASS  Inventory weighted-average costing
+PASS  Straight-line depreciation
+PASS  Bank reconciliation maths
+PASS  Division allocation & consolidation
+PASS  Recurring transaction generation
+PASS  Reversals and corrections
+PASS  Duplicate transaction detection
+PASS  USD sale & payment (same rate — no FX difference)
+PASS  Realized FX gain on USD settlement
+PASS  Realized FX loss on USD payable
+PASS  Unrealized FX revaluation of USD bank
+PASS  Exchange-rate lookup & missing-rate guard
+PASS  64-bit money: amounts beyond MVR 21.47 million
+PASS  Bank-account currency compatibility
+PASS  Cross-currency transfer posts a proper exchange
+PASS  Unrealized FX revaluation of USD AR/AP
+exit code: 0
+
+=== post-run database state (must be unchanged: no residue) ===
+{
+ "users": [
+  {
+   "email": "[redacted]",
+   "name": "N***",
+   "role": "ADMIN"
+  }
+ ],
+ "settings": [
+  {
+   "companyName": "Saimaa Family Group",
+   "aiProvider": "gemini",
+   "geminiModel": "gemini-flash-latest",
+   "theme": "dark",
+   "demoLoaded": 0,
+   "geminiKeyStorage": "ENCRYPTED(len=121)",
+   "lastBackupAt": 1793986787508
+  }
+ ],
+ "rates": [],
+ "banks": [],
+ "counts": {
+  "JournalEntry": {
+   "c": 0,
+   "demo": null
+  },
+  "JournalLine": {
+   "c": 0
+  },
+  "Transaction": {
+   "c": 0,
+   "demo": null
+  },
+  "Sale": {
+   "c": 0,
+   "demo": null
+  },
+  "SaleLine": {
+   "c": 0,
+   "demo": null
+  },
+  "Invoice": {
+   "c": 0,
+   "demo": null
+  },
+  "Allocation": {
+   "c": 0,
+   "demo": null
+  },
+  "Shipment": {
+   "c": 0,
+   "demo": null
+  },
+  "ShipmentPayment": {
+   "c": 0,
+   "demo": null
+  },
+  "Loan": {
+   "c": 0,
+   "demo": null
+  },
+  "LoanPayment": {
+   "c": 0,
+   "demo": null
+  },
+  "FishingTrip": {
+   "c": 0,
+   "demo": null
+  },
+  "TripCatch": {
+   "c": 0,
+   "demo": null
+  },
+  "InventoryMove": {
+   "c": 0,
+   "demo": null
+  },
+  "BankAccount": {
+   "c": 0,
+   "demo": null
+  },
+  "StatementLine": {
+   "c": 0,
+   "demo": null
+  },
+  "Asset": {
+   "c": 0,
+   "demo": null
+  },
+  "DepRun": {
+   "c": 0,
+   "demo": null
+  },
+  "RecurringTx": {
+   "c": 0,
+   "demo": null
+  },
+  "Document": {
+   "c": 0,
+   "demo": null
+  },
+  "Budget": {
+   "c": 0,
+   "demo": null
+  },
+  "AuditLog": {
+   "c": 1,
+   "demo": 0
+  },
+  "SelfTestRun": {
+   "c": 3
+  },
+  "ExchangeRate": {
+   "c": 0,
+   "demo": null
+  },
+  "Customer": {
+   "c": 0,
+   "demo": null
+  },
+  "Supplier": {
+   "c": 0,
+   "demo": null
+  },
+  "FishSpecies": {
+   "c": 7,
+   "demo": 0
+  },
+  "Division": {
+   "c": 1,
+   "demo": 0
+  },
+  "Account": {
+   "c": 40,
+   "demo": 0
+  }
+ },
+ "audit": [
+  {
+   "action": "PURGE",
+   "entity": "System",
+   "n": 1
+  }
+ ]
+}

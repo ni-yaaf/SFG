@@ -1,0 +1,57 @@
+SFG round 5 verification — executed against repo commit b84e4c7
+Produced: 2026-11-07 13:38:22Z
+
+=== $ bash scripts/run-clean-install-phases.sh ===
+(standalone production build on a fresh throwaway database; phase 2 runs after a full server restart)
+
+=== 0. fresh throwaway DB ===
+db ready
+=== 1. start standalone, phase 1 ===
+server up after 1s
+SFG clean-install verification — http://localhost:3100 (phase 1)
+====================================================
+Phase 1 — setup wizard (demo OFF, USD account day one)
+  ok    setup needed on a fresh database
+  ok    USD opening balance without rate rejected (400)
+  ok    setup wizard completes
+  ok    demo data NOT loaded (opt-in)
+  ok    setup no longer needed
+  ok    second setup run rejected (409)
+Phase 2 — production authentication
+  ok    wrong password rejected
+  ok    protected API without session → 401
+  ok    correct credentials sign in
+  ok    session reports the admin user
+  ok    protected API with session → 200
+Phase 3 — posting on the fresh book
+  ok    wizard-created USD account carries currency USD
+  ok    MVR cash account present
+  ok    USD opening book value = MVR 15,420.00 (1,000 × 15.42)
+  ok    USD opening fc balance = USD 1,000.00
+  ok    USD sale received into the USD account posts
+  ok    USD account now holds USD 4,000.00 (opening 1,000 + sale 3,000)
+  ok    MVR payment into a USD account rejected with guidance
+  ok    fresh book: trial balance balances
+
+PHASE 1 RESULT: 19 passed, 0 failed
+=== 2. restart, phase 2 ===
+server up after 1s
+SFG clean-install verification — http://localhost:3100 (phase 2)
+====================================================
+Phase 4 — persistence after server restart
+  ok    wrong password still rejected after restart
+  ok    data written before restart survived
+  ok    new write after restart works
+  ok    USD holding intact after restart (USD 4,000)
+Phase 5 — backup / restore
+  ok    backup exports tables
+  ok    backup contains the transactions written so far
+  ok    post-backup mutation visible
+  ok    restore accepted
+  ok    restored book matches the backup (mutation gone)
+  ok    admin login works after restore
+
+PHASE 2 RESULT: 10 passed, 0 failed
+=== results ===
+phase1 exit=0  phase2 exit=0
+exit code: 0

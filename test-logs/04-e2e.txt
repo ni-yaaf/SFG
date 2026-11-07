@@ -1,0 +1,101 @@
+SFG round 5 verification — executed against repo commit b84e4c7
+Produced: 2026-11-07 13:38:09Z
+
+=== $ bash scripts/run-e2e-isolated.sh ===
+(disposable database: created, used, discarded — the live book is never touched)
+
+=== E2E on a disposable database ===
+--- 1. fresh schema (throwaway db) ---
+--- 2. standalone server on :3200 ---
+server up after 1s
+--- 3. E2E suite (wizard bootstrap + guard + tie-outs) ---
+SFG independent end-to-end verification
+=======================================
+
+setup wizard completed on the fresh database (demo off)
+signed in as [redacted]
+
+Phase 1 — fixtures (rates, bank accounts, parties)
+  fixtures ready (7 species, 3 accounts, 3 customers, 1 supplier)
+
+Phase 2 — one month of Saimaa Family Group operations
+  14 postings: capital TX-2026-00001, trip TX-2026-00002, local SALE-2026-00001,
+  USD export SALE-2026-00002, purchase TX-2026-00005, ice TX-2026-00006, loan LOAN-2026-00001,
+  USD payment TX-2026-00008, supplier pay TX-2026-00009, loan installment, shipment SHP-2026-00001 settled, deposit TX-2026-00013
+Phase 3 — statement tie-out (hand-computed expectations)
+  ok    trial balance: debits = credits
+  ok    4000 Local fish sales = MVR 17,000.00
+  ok    4010 Malé agent sales = MVR 10,500.00
+  ok    4020 Wholesale (USD 25,000 @ 15.42) = MVR 385,500.00
+  ok    4210 Realized FX gain = MVR 4,500.00 (USD 25,000 × (15.60 − 15.42))
+  ok    4500 COGS = MVR 8,920.00 (200+250 kg @ 7.60 + 100 kg @ 55)
+  ok    5010 Supplies = MVR 600.00
+  ok    5030 Transport = MVR 300.00
+  ok    5040 Agent commission = MVR 1,050.00 (10% of 10,500)
+  ok    5090 Interest expense = MVR 100.00
+  ok    total revenue = MVR 417,500.00 (413,000 + FX gain 4,500 — 4210 is a revenue account)
+  ok    gross profit = MVR 408,580.00 (417,500 − COGS 8,920)
+  ok    total expenses = MVR 2,050.00
+  ok    NET PROFIT = MVR 406,530.00 (incl. FX gain 4,500)
+  ok    P&L includes the FX gain line (4210)
+  ok    balance sheet: A = L + E (check = 0)
+  ok    total assets = MVR 479,963.34
+  ok    total liabilities = MVR 23,433.34 (AP 5,100 + loan 18,333.34)
+  ok    total equity = MVR 456,530.00 (capital 50,000 + earnings 406,530)
+  ok    AR — local customer = MVR 8,500.00 (half of the local sale)
+  ok    AR — export buyer fully collected (USD payment settled it)
+  ok    AR — agent outstanding = MVR 4,150.00 (net 9,150 − received 5,000)
+  ok    AP — supplier = MVR 5,100.00 (ice 600 + purchase 5,500 − paid 1,000)
+  ok    inventory valuation = MVR 380.00 (50 kg yellowfin @ 7.60) and equals GL 1300
+  ok    loan outstanding = MVR 18,333.34 (20,000 − 166.66 principal)
+  ok    principal repayment was NOT an expense (5090 holds interest only)
+  ok    FX position: BML USD holds USD 25,000
+  ok    FX position: BML USD book value = MVR 390,000.00 (25,000 × 15.60)
+  ok    FX position: no open USD receivables (export collected)
+  ok    reversal: ice expense pair nets to zero (5010 back to 0)
+  ok    reversal: the ice AP credit is released too (AP = 6,100 − 1,000 paid FIFO to the purchase − 600 reversed = 4,500)
+  ok    reversal: trial balance still balanced
+
+Phase 4 — currency enforcement & FX completeness
+  ok    converted payment: realized FX = MVR 360.00 (USD 2,000 × (15.60 − 15.42))
+  ok    converted payment: 4210 holds the gain
+  ok    converted payment: USD bank untouched (fc still USD 25,000 − 500 sold later)
+  ok    converted payment: Export Two AR fully cleared
+  ok    MVR payment into a USD account rejected with guidance
+  ok    MVR expense from a USD account rejected with guidance
+  ok    exchange: realized FX loss MVR 50.00 (sold USD 500 @15.50 from a 15.60 book)
+  ok    exchange: USD bank now holds USD 24,500
+  ok    exchange: USD bank book = MVR 382,200.00 (24,500 × 15.60 avg-release)
+  ok    exchange: buying USD 100 for MVR 1,550.00
+  ok    AR/AP reval: AR +MVR 180.00
+  ok    AR/AP reval: AP −MVR 90.00
+  ok    AR/AP reval: 4211 nets to +MVR 90.00
+  ok    AR/AP reval: Export Two AR shows MVR 15,600.00
+  ok    AR/AP reval: Overseas Gear AP shows MVR 7,800.00
+  ok    settlement after reval: realized FX = MVR 180.00 exactly once (4210)
+  ok    settlement after reval: Export Two AR back to 0
+  ok    settlement after reval: 4211 holds only the pending AP loss (−MVR 90.00)
+  ok    reval refresh: AP −MVR 90.00 again, never stacks
+  ok    part-paid purchase: recorded with the mixed method label (never exactly “Credit”)
+  ok    part-paid purchase: FX position lists the open payable — USD 600.00 (credit portion, not the USD 1,000 total)
+  ok    part-paid purchase: payable book value = MVR 9,252.00 (USD 600 × 15.42)
+  ok    part-paid purchase: AP statement agrees (MVR 9,252.00)
+  ok    paying the revalued payable: realized FX loss MVR 90.00 (paid USD 500 @15.60 vs booked @15.42)
+  ok    paying the revalued payable: Overseas Gear AP back to 0
+  ok    paying the revalued payable: pending AP reval withdrawn (4211 back to 0)
+  ok    paying the revalued payable: FX position no longer lists Overseas Gear
+  ok    paying the revalued payable: USD bank holds USD 25,100 (25,600 after the settlement inflow, − 500 paid)
+  ok    part-paid reval: AP −MVR 108.00 (USD 600: book 9,252 − 9,360 at 15.60)
+  ok    part-paid reval: no USD receivables open — the AR side is a no-op
+  ok    part-paid reval: 4211 = −MVR 108.00
+  ok    part-paid reval: AP statement shows Part-Paid at MVR 9,360.00
+  ok    part-paid reval refresh: still −MVR 108.00, never stacks
+  ok    phase 4: trial balance still balanced
+  ok    phase 4: A = L + E (check = 0)
+
+ALL CHECKS PASSED — the books tie out end to end.
+RESULT: 67 checks executed — 67 passed, 0 failed.
+(68 call sites in source; the reversal block contributes 3 on a clean run / 1 on failure, so a clean run executes 67)
+--- 4. discard ---
+disposable database discarded
+exit code: 0

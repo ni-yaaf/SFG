@@ -1,0 +1,68 @@
+SFG round 5 verification — executed against repo commit b84e4c7
+Produced: 2026-11-07 13:36:48Z
+
+=== $ bun run build (production, standalone, full type checking) ===
+$ next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/
+▲ Next.js 16.1.3 (Turbopack)
+- Environments: .env
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 33.0s
+  Running TypeScript ...
+  Collecting page data using 1 worker ...
+  Generating static pages using 1 worker (0/37) ...
+  Generating static pages using 1 worker (9/37) 
+  Generating static pages using 1 worker (18/37) 
+  Generating static pages using 1 worker (27/37) 
+✓ Generating static pages using 1 worker (37/37) in 88.1ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ƒ /
+├ ○ /_not-found
+├ ƒ /api
+├ ƒ /api/accounting
+├ ƒ /api/ai/chat
+├ ƒ /api/analytics
+├ ƒ /api/app-context
+├ ƒ /api/assets
+├ ƒ /api/audit
+├ ƒ /api/auth/[...nextauth]
+├ ƒ /api/backup
+├ ƒ /api/bank
+├ ƒ /api/budgets
+├ ƒ /api/customers
+├ ƒ /api/daily-entry
+├ ƒ /api/dashboard
+├ ƒ /api/demo
+├ ƒ /api/divisions
+├ ƒ /api/documents
+├ ƒ /api/documents/[id]
+├ ƒ /api/expenses
+├ ƒ /api/export/xlsx
+├ ƒ /api/fishery
+├ ƒ /api/fx
+├ ƒ /api/inventory
+├ ƒ /api/invoices
+├ ƒ /api/loans
+├ ƒ /api/loans/[id]
+├ ƒ /api/purge
+├ ƒ /api/reconciliation
+├ ƒ /api/recurring
+├ ƒ /api/reminders
+├ ƒ /api/sales
+├ ƒ /api/selftest
+├ ƒ /api/settings
+├ ƒ /api/setup
+├ ƒ /api/shipments
+├ ƒ /api/shipments/[id]
+├ ƒ /api/statements
+├ ƒ /api/suppliers
+├ ƒ /api/transactions
+└ ƒ /api/transactions/[id]
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
+exit code: 0
