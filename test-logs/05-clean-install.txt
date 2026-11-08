@@ -1,5 +1,5 @@
-SFG round 7 verification — executed against repo commit 9a15644
-Produced: 2026-11-08 09:44:45Z
+SFG round 8 verification — executed against repo commit 1afec07
+Produced: 2026-11-08 23:44:43Z
 
 === $ bash scripts/run-clean-install-phases.sh ===
 (standalone production build on a fresh throwaway database, marked disposable;
@@ -8,12 +8,12 @@ Produced: 2026-11-08 09:44:45Z
 
 === 0. fresh throwaway DB ===
 db ready (marked disposable)
-throwaway test administrator for this run: sfg-clean-dbdeb9f0613c@example.invalid
+throwaway test administrator for this run: sfg-clean-ecb183925a88@example.invalid
 === 1. start standalone, phase 1 ===
 server up after 1s
 SFG clean-install verification — http://localhost:3100 (phase 1)
 ====================================================
-test administrator for this run: sfg-clean-dbdeb9f0613c@example.invalid (provided by the runner via SFG_TEST_EMAIL)
+test administrator for this run: sfg-clean-ecb183925a88@example.invalid (provided by the runner via SFG_TEST_EMAIL)
 Phase 1 — setup wizard (demo OFF, USD account day one)
   ok    setup needed on a fresh database
   ok    USD opening balance without rate rejected (400)
@@ -42,7 +42,7 @@ PHASE 1 RESULT: 19 passed, 0 failed
 server up after 1s
 SFG clean-install verification — http://localhost:3100 (phase 2)
 ====================================================
-test administrator for this run: sfg-clean-dbdeb9f0613c@example.invalid (provided by the runner via SFG_TEST_EMAIL)
+test administrator for this run: sfg-clean-ecb183925a88@example.invalid (provided by the runner via SFG_TEST_EMAIL)
 Phase 4 — persistence after server restart
   ok    wrong password still rejected after restart
   ok    data written before restart survived

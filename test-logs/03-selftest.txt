@@ -1,8 +1,9 @@
-SFG round 7 verification â€” executed against repo commit 9a15644
-Produced: 2026-11-08 09:44:16Z
+SFG round 8 verification â€” executed against repo commit 1afec07
+Produced: 2026-11-08 23:44:18Z
 Target: the LIVE dev server at http://localhost:3000 (the app as the user runs it)
 Isolation: the self-test runs in ONE database transaction that is ALWAYS rolled back â€” nothing is written.
 Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â€” never stored, redacted in output.
+Account names and emails are masked in the database-state snapshots below.
 
 === pre-run database state ===
 {
@@ -111,11 +112,11 @@ Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â
    "demo": null
   },
   "AuditLog": {
-   "c": 2,
+   "c": 14,
    "demo": 0
   },
   "SelfTestRun": {
-   "c": 5
+   "c": 6
   },
   "ExchangeRate": {
    "c": 0,
@@ -144,6 +145,16 @@ Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â
  },
  "audit": [
   {
+   "action": "CREATE",
+   "entity": "AiMessage",
+   "n": 10
+  },
+  {
+   "action": "PURGE",
+   "entity": "Demo",
+   "n": 2
+  },
+  {
    "action": "PURGE",
    "entity": "System",
    "n": 1
@@ -157,10 +168,10 @@ Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â
 }
 
 === $ SFG_ADMIN_EMAIL=*** SFG_ADMIN_PASSWORD=*** node scripts/run-selftest.mjs http://localhost:3000 ===
-(dev server up after 5s)
+(dev server up after 3s)
 signed in as [redacted â€” SFG_ADMIN_EMAIL from environment]
 
-26 passed, 0 failed in 1373ms (HTTP roundtrip 2469ms)
+26 passed, 0 failed in 1363ms (HTTP roundtrip 2528ms)
 
 PASS  Debit and credit equality
 PASS  Trial balance
@@ -296,11 +307,11 @@ PASS  Unrealized FX revaluation of USD AR/AP
    "demo": null
   },
   "AuditLog": {
-   "c": 2,
+   "c": 14,
    "demo": 0
   },
   "SelfTestRun": {
-   "c": 6
+   "c": 7
   },
   "ExchangeRate": {
    "c": 0,
@@ -328,6 +339,16 @@ PASS  Unrealized FX revaluation of USD AR/AP
   }
  },
  "audit": [
+  {
+   "action": "CREATE",
+   "entity": "AiMessage",
+   "n": 10
+  },
+  {
+   "action": "PURGE",
+   "entity": "Demo",
+   "n": 2
+  },
   {
    "action": "PURGE",
    "entity": "System",

@@ -93,12 +93,15 @@ hand-forged perfect marker outside the designated locations. Never mark a
 database that holds real SFG records; export a backup instead.
 
 Actual execution logs for this delivery are in `test-logs/` (not just claims).
-Latest recorded runs (2026-11-08, round 7): self-test **26/26 PASS**, E2E
+Latest recorded runs (2026-11-08, round 8): self-test **26/26 PASS**, E2E
 **67/67 PASS** on a disposable database with a randomly generated throwaway
-administrator, clean-install **19/19 + 10/10 PASS**, reset-safety **8/8 PASS**
-(every refusal path of the destructive reset), `tsc --noEmit` **0 errors**,
-ESLint **clean**, production build **green** (zero suppression flags). No
-credentials or personal email addresses appear in any log.
+administrator, clean-install **19/19 + 10/10 PASS**, reset-safety **15/15
+PASS** (every refusal path of the destructive reset, including marking the
+real book itself, marking a byte copy of it, non-designated locations, a
+hand-forged marker and a symlink aimed at the real book), `tsc --noEmit`
+**0 errors**, ESLint **clean**, production build **green** (zero suppression
+flags). No credentials, personal email addresses or account names appear in
+any log.
 
 The account role is a display title, not a permission: the app is single-user
 (every signed-in user is the owner), and the `role` field is what the sidebar

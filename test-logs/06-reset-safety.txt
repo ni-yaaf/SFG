@@ -1,13 +1,14 @@
-SFG round 7 verification — executed against repo commit 9a15644
-Produced: 2026-11-08 09:44:54Z
+SFG round 8 verification — executed against repo commit 1afec07
+Produced: 2026-11-08 23:44:53Z
 
 === $ bash scripts/verify-reset-safety.sh ===
 (exercises every refusal path of the destructive reset against throwaway databases
  in a temporary directory that is deleted afterwards; the real book is only ever
- touched as a byte COPY that must be refused)
+ touched as a byte COPY that must be refused — and as a symlink target that
+ must be refused — with a final byte-compare proving it never changed)
 
 === reset-safety: the destructive reset must refuse everything it should ===
-work directory (deleted on exit): /tmp/sfg-reset-safety.Pz31JU
+work directory (deleted on exit): /tmp/sfg-reset-safety.oiMdmf
 
   PASS  no DATABASE_URL → refused
   PASS  unmarked DB without flag → refused
@@ -20,6 +21,13 @@ work directory (deleted on exit): /tmp/sfg-reset-safety.Pz31JU
   PASS  marked throwaway with flag → reset proceeds
   PASS  seeded rows are gone after the reset (customers rates = 0 0)
   PASS  marker from a different file → refused (path-bound)
+  PASS  --mark on the REAL book itself → refused (live book can never be marked)
+  PASS  --mark on the byte copy of the REAL book → refused (has data, can never be marked)
+  PASS  --mark on a fresh empty DB outside the designated locations → refused
+  PASS  hand-forged marker (value + path correct) written into the probe
+  PASS  forged marker + flag, outside designated locations → refused
+  PASS  --mark via a symlink aimed at the real book → refused (symlinks resolved)
+  PASS  the real book is byte-identical to its untouched copy (after everything)
 
-RESULT: 8 passed, 0 failed
+RESULT: 15 passed, 0 failed
 exit code: 0
