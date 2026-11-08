@@ -85,12 +85,18 @@ which `scripts/verify-reset-safety.sh` demonstrates end to end. Never mark a
 database that holds real SFG records; export a backup instead.
 
 Actual execution logs for this delivery are in `test-logs/` (not just claims).
-Latest recorded runs (2026-11-08, round 6): self-test **26/26 PASS**, E2E
+Latest recorded runs (2026-11-08, round 7): self-test **26/26 PASS**, E2E
 **67/67 PASS** on a disposable database with a randomly generated throwaway
 administrator, clean-install **19/19 + 10/10 PASS**, reset-safety **8/8 PASS**
 (every refusal path of the destructive reset), `tsc --noEmit` **0 errors**,
 ESLint **clean**, production build **green** (zero suppression flags). No
 credentials or personal email addresses appear in any log.
+
+The account role is a display title, not a permission: the app is single-user
+(every signed-in user is the owner), and the `role` field is what the sidebar
+shows under the name — set it to whatever the owner wants to see (e.g.
+"CEO and Owner"). The name and role are read from the account record on each
+page load, so updating them shows up without signing in again.
 
 ## Deploy (24/7)
 

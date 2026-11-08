@@ -1,5 +1,5 @@
-SFG round 6 verification â€” executed against repo commit 7c14e52
-Produced: 2026-11-08 08:35:41Z
+SFG round 7 verification â€” executed against repo commit 9a15644
+Produced: 2026-11-08 09:44:16Z
 Target: the LIVE dev server at http://localhost:3000 (the app as the user runs it)
 Isolation: the self-test runs in ONE database transaction that is ALWAYS rolled back â€” nothing is written.
 Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â€” never stored, redacted in output.
@@ -9,8 +9,8 @@ Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â
  "users": [
   {
    "email": "n***@gmail.com",
-   "name": "N***",
-   "role": "ADMIN"
+   "name": "H*** N***",
+   "role": "CEO and Owner"
   }
  ],
  "settings": [
@@ -111,11 +111,11 @@ Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â
    "demo": null
   },
   "AuditLog": {
-   "c": 1,
+   "c": 2,
    "demo": 0
   },
   "SelfTestRun": {
-   "c": 3
+   "c": 5
   },
   "ExchangeRate": {
    "c": 0,
@@ -147,14 +147,20 @@ Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only â
    "action": "PURGE",
    "entity": "System",
    "n": 1
+  },
+  {
+   "action": "SETUP",
+   "entity": "User",
+   "n": 1
   }
  ]
 }
 
 === $ SFG_ADMIN_EMAIL=*** SFG_ADMIN_PASSWORD=*** node scripts/run-selftest.mjs http://localhost:3000 ===
+(dev server up after 5s)
 signed in as [redacted â€” SFG_ADMIN_EMAIL from environment]
 
-26 passed, 0 failed in 1454ms (HTTP roundtrip 1602ms)
+26 passed, 0 failed in 1373ms (HTTP roundtrip 2469ms)
 
 PASS  Debit and credit equality
 PASS  Trial balance
@@ -182,15 +188,14 @@ PASS  64-bit money: amounts beyond MVR 21.47 million
 PASS  Bank-account currency compatibility
 PASS  Cross-currency transfer posts a proper exchange
 PASS  Unrealized FX revaluation of USD AR/AP
-exit code: 0
 
 === post-run database state (must be unchanged: no residue) ===
 {
  "users": [
   {
    "email": "n***@gmail.com",
-   "name": "N***",
-   "role": "ADMIN"
+   "name": "H*** N***",
+   "role": "CEO and Owner"
   }
  ],
  "settings": [
@@ -291,11 +296,11 @@ exit code: 0
    "demo": null
   },
   "AuditLog": {
-   "c": 1,
+   "c": 2,
    "demo": 0
   },
   "SelfTestRun": {
-   "c": 4
+   "c": 6
   },
   "ExchangeRate": {
    "c": 0,
@@ -326,6 +331,11 @@ exit code: 0
   {
    "action": "PURGE",
    "entity": "System",
+   "n": 1
+  },
+  {
+   "action": "SETUP",
+   "entity": "User",
    "n": 1
   }
  ]

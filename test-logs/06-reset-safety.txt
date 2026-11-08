@@ -1,5 +1,5 @@
-SFG round 6 verification — executed against repo commit 7c14e52
-Produced: 2026-11-08 08:36:55Z
+SFG round 7 verification — executed against repo commit 9a15644
+Produced: 2026-11-08 09:44:54Z
 
 === $ bash scripts/verify-reset-safety.sh ===
 (exercises every refusal path of the destructive reset against throwaway databases
@@ -7,7 +7,7 @@ Produced: 2026-11-08 08:36:55Z
  touched as a byte COPY that must be refused)
 
 === reset-safety: the destructive reset must refuse everything it should ===
-work directory (deleted on exit): /tmp/sfg-reset-safety.HOzr2a
+work directory (deleted on exit): /tmp/sfg-reset-safety.Pz31JU
 
   PASS  no DATABASE_URL → refused
   PASS  unmarked DB without flag → refused

@@ -1,5 +1,5 @@
-SFG round 6 verification — executed against repo commit 7c14e52
-Produced: 2026-11-08 08:36:03Z
+SFG round 7 verification — executed against repo commit 9a15644
+Produced: 2026-11-08 09:44:38Z
 
 === $ bash scripts/run-e2e-isolated.sh ===
 (disposable database: created, marked, used, discarded — the live book is never touched;
@@ -13,10 +13,10 @@ server up after 1s
 --- 4. E2E suite (wizard bootstrap + guard + tie-outs) ---
 SFG independent end-to-end verification
 =======================================
-test administrator generated for this run: sfg-e2e-db238163ebaa@example.invalid (random, never a real account)
+test administrator for this run: sfg-e2e-73e51b939424@example.invalid (generated at random — never a real account)
 
 setup wizard completed on the fresh database (demo off)
-signed in as sfg-e2e-db238163ebaa@example.invalid
+signed in as sfg-e2e-73e51b939424@example.invalid
 
 Phase 1 — fixtures (rates, bank accounts, parties)
   fixtures ready (7 species, 3 accounts, 3 customers, 1 supplier)

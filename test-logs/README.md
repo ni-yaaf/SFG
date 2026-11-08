@@ -1,8 +1,7 @@
-# SFG round 6 test logs
+# SFG round 7 test logs
 
-Actual execution outputs from the round-6 security-hardening verification
-battery, run against repo commit 7c14e52 (the source in this zip). Produced
-2026-11-08.
+Actual execution outputs from the round-7 verification battery, run against
+repo commit 9a15644 (the source in this zip). Produced 2026-11-08.
 
 | log | what it shows |
 | --- | --- |
