@@ -3,14 +3,22 @@
 # shell invocation (the sandbox kills background processes when a command
 # ends, so the standalone server and its checks must share one call).
 #
+# The throwaway database it creates is marked as a disposable test database
+# (the identification reset-test-database.mjs requires).
+#
 # Usage: bash scripts/run-clean-install-phases.sh
 set -uo pipefail
-cd /home/z/my-project
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
 
 BASE=http://localhost:3100
 DB=clean-test/custom.db
 SECRET_FILE=clean-test/.secret
 LOG=clean-test/server.log
+
+prisma_cli() {
+  if [ -x node_modules/.bin/prisma ]; then node node_modules/.bin/prisma "$@"; else bunx prisma "$@"; fi
+}
 
 wait_up() {
   for i in $(seq 1 40); do
@@ -23,7 +31,7 @@ wait_up() {
 
 start_server() {
   NODE_ENV=production PORT=3100 HOSTNAME=127.0.0.1 \
-    DATABASE_URL="file:/home/z/my-project/$DB" \
+    DATABASE_URL="file:$ROOT/$DB" \
     NEXTAUTH_SECRET="$(cat $SECRET_FILE)" \
     node .next/standalone/server.js >> "$LOG" 2>&1 &
   SERVER_PID=$!
@@ -38,10 +46,11 @@ kill_server() {
 
 echo "=== 0. fresh throwaway DB ==="
 mkdir -p clean-test
-[ -s "$SECRET_FILE" ] || python3 -c "import secrets; print(secrets.token_urlsafe(32))" > "$SECRET_FILE"
+[ -s "$SECRET_FILE" ] || node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))" > "$SECRET_FILE"
 rm -f "$DB"
-DATABASE_URL="file:/home/z/my-project/$DB" bunx prisma db push --skip-generate >/dev/null 2>&1 || { echo "db push failed"; exit 1; }
-echo "db ready"
+DATABASE_URL="file:$ROOT/$DB" prisma_cli db push --skip-generate >/dev/null 2>&1 || { echo "db push failed"; exit 1; }
+DATABASE_URL="file:$ROOT/$DB" node scripts/reset-test-database.mjs --mark >/dev/null || { echo "marking failed"; exit 1; }
+echo "db ready (marked disposable)"
 
 echo "=== 1. start standalone, phase 1 ==="
 : > "$LOG"

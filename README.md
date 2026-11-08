@@ -50,12 +50,17 @@ The verification toolchain ships in `scripts/` — every claim below can be
 re-run against a live instance:
 
 ```bash
-node scripts/run-selftest.mjs [baseUrl]              # 26 accounting scenarios via /api/selftest (rolled back, nothing is written)
-bash scripts/run-e2e-isolated.sh                    # E2E suite on a DISPOSABLE database: 67 hand-computed tie-outs,
-                                                   #   then the throwaway database is discarded automatically
-bash scripts/run-clean-install-phases.sh            # fresh DB + standalone server: wizard/auth/currency guard (19),
-                                                   #   then restart: persistence + backup→mutate→restore (10)
-node scripts/verify-sfg-e2e.mjs [baseUrl]           # the E2E suite alone (refuses a book that already has transactions)
+SFG_ADMIN_EMAIL=... SFG_ADMIN_PASSWORD=... \
+  node scripts/run-selftest.mjs [baseUrl]        # 26 accounting scenarios via /api/selftest (rolled back, nothing is written).
+                                                #   Credentials come from the environment for each run — never hardcoded.
+bash scripts/run-e2e-isolated.sh                 # E2E suite on a DISPOSABLE database: 67 hand-computed tie-outs,
+                                                #   a randomly generated test administrator, then the throwaway
+                                                #   database is discarded automatically
+bash scripts/run-clean-install-phases.sh         # fresh DB + standalone server: wizard/auth/currency guard (19),
+                                                #   then restart: persistence + backup→mutate→restore (10)
+bash scripts/verify-reset-safety.sh              # proves the destructive reset refuses real/unmarked/moved-marker
+                                                #   databases and resets only a properly marked throwaway
+node scripts/verify-sfg-e2e.mjs [baseUrl]        # the E2E suite alone (refuses a book that already has transactions)
 node scripts/verify-clean-install.mjs <url> --phase1|--phase2  # the phases alone
 ```
 
@@ -63,21 +68,21 @@ The E2E suite posts its own data and must run against a disposable database —
 `run-e2e-isolated.sh` creates one, runs the suite against a standalone
 production build, and discards it afterwards. It refuses to start if the
 target book already has transactions, so it can never pollute real records.
-The self-test runs inside a database transaction that is always rolled back.
-The verification scripts sign in with the administrator credentials you set —
-edit the constants at the top of each script if yours differ.
+The self-test runs inside a database transaction that is always rolled back
+and signs in with credentials passed for that run only
+(`SFG_ADMIN_EMAIL` / `SFG_ADMIN_PASSWORD`); the disposable-database suites
+generate a random throwaway administrator per run (`SFG_TEST_EMAIL` /
+`SFG_TEST_PASSWORD` overrides exist for CI). No real or reusable credentials
+exist anywhere in these scripts, and log output redacts the live account.
 
 **Destructive reset**: `scripts/reset-test-database.mjs` deletes ALL business
-records in whatever database it is pointed at. It exists only for resetting a
-throwaway test database, refuses to run without
-`--confirm-destroy-everything`, and prints what it is about to delete. Never
-run it against a database with real SFG records — export a backup first.
-
-Actual execution logs for this delivery are in `test-logs/` (not just claims).
-Latest recorded runs (2026-11-07, round 5): self-test **26/26 PASS**, E2E
-**67/67 PASS** on a disposable database, clean-install **19/19 + 10/10 PASS**,
-`tsc --noEmit` **0 errors**, ESLint **clean**, production build **green**
-(zero suppression flags).
+records in whatever database it is pointed at, so it refuses to run unless
+the database itself identifies it is disposable: run it once with `--mark` on
+the throwaway database (a marker table bound to that exact file's path), then
+run it with `--confirm-destroy-everything`. A confirmation flag alone is
+never enough — a real book has no marker and is refused even WITH the flag,
+which `scripts/verify-reset-safety.sh` demonstrates end to end. Never mark a
+database that holds real SFG records; export a backup instead.
 
 ## Deploy (24/7)
 

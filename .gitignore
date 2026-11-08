@@ -69,3 +69,5 @@ server.log
 /skills/
 # local clean-install verification workspace
 clean-test/
+# local E2E disposable-database workspace
+e2e-test/

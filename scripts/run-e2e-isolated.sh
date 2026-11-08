@@ -1,17 +1,20 @@
 #!/bin/bash
 # SFG — run the E2E verification suite against a DISPOSABLE database.
 #
-# Creates a throwaway SQLite database, starts the standalone production
-# server on :3200 pointed at it, runs the E2E suite (which bootstraps the
-# setup wizard itself, demo off), then DISCARDS the database. The live book
-# on :3000 is never touched, and no cleanup of real data is ever needed.
+# Creates a throwaway SQLite database, marks it as a disposable test database
+# (the identification reset-test-database.mjs requires), starts the standalone
+# production server on :3200 pointed at it, runs the E2E suite (which
+# bootstraps the setup wizard itself, demo off, with a randomly generated
+# test administrator), then DISCARDS the database. The live book on :3000 is
+# never touched, and no cleanup of real data is ever needed.
 #
 # Prerequisite: a current production build (bun run build) — the suite runs
 # against exactly what would be shipped.
 #
 # Usage: bash scripts/run-e2e-isolated.sh [logfile]
 set -uo pipefail
-cd /home/z/my-project
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
 
 BASE=http://localhost:3200
 DIR=e2e-test
@@ -24,17 +27,24 @@ cleanup() {
 }
 trap cleanup EXIT
 
+prisma_cli() {
+  if [ -x node_modules/.bin/prisma ]; then node node_modules/.bin/prisma "$@"; else bunx prisma "$@"; fi
+}
+
 echo "=== E2E on a disposable database ==="
 rm -rf "$DIR"
 mkdir -p "$DIR"
 
 echo "--- 1. fresh schema (throwaway db) ---"
-DATABASE_URL="file:/home/z/my-project/$DIR/custom.db" bunx prisma db push --skip-generate >/dev/null 2>&1 || { echo "db push failed"; exit 1; }
+DATABASE_URL="file:$ROOT/$DIR/custom.db" prisma_cli db push --skip-generate >/dev/null 2>&1 || { echo "db push failed"; exit 1; }
 
-echo "--- 2. standalone server on :3200 ---"
-SECRET=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+echo "--- 2. mark it as a disposable test database ---"
+DATABASE_URL="file:$ROOT/$DIR/custom.db" node scripts/reset-test-database.mjs --mark >/dev/null || { echo "marking failed"; exit 1; }
+
+echo "--- 3. standalone server on :3200 ---"
+SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
 NODE_ENV=production PORT=3200 HOSTNAME=127.0.0.1 \
-  DATABASE_URL="file:/home/z/my-project/$DIR/custom.db" NEXTAUTH_SECRET="$SECRET" \
+  DATABASE_URL="file:$ROOT/$DIR/custom.db" NEXTAUTH_SECRET="$SECRET" \
   node .next/standalone/server.js > "$LOG" 2>&1 &
 PID=$!
 up=0
@@ -45,11 +55,11 @@ for i in $(seq 1 40); do
 done
 if [ "$up" != "1" ]; then echo "SERVER FAILED TO START"; tail -5 "$LOG"; exit 1; fi
 
-echo "--- 3. E2E suite (wizard bootstrap + guard + tie-outs) ---"
+echo "--- 4. E2E suite (wizard bootstrap + guard + tie-outs) ---"
 BASE="$BASE" node scripts/verify-sfg-e2e.mjs
 RC=$?
 
-echo "--- 4. discard ---"
+echo "--- 5. discard ---"
 kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; PID=""
 rm -rf "$DIR"
 echo "disposable database discarded"

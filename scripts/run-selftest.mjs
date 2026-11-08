@@ -1,11 +1,21 @@
 #!/usr/bin/env node
 // SFG ops — run the accounting self-test suite against the live dev server.
-// Usage: node scripts/run-selftest.mjs [baseUrl]
-import { readFileSync } from 'node:fs';
-
+// Usage: SFG_ADMIN_EMAIL=... SFG_ADMIN_PASSWORD=... node scripts/run-selftest.mjs [baseUrl]
+//
+// This signs into the LIVE book as its real administrator (the self-test API
+// requires an authenticated session), so credentials are passed in via the
+// environment for each run — they are NEVER hardcoded in this file, and the
+// account is redacted in the output so committed logs carry no personal data.
 const BASE = process.argv[2] || 'http://localhost:3000';
-const EMAIL = '[redacted]';
-const PASSWORD = '[REDACTED]';
+const EMAIL = process.env.SFG_ADMIN_EMAIL;
+const PASSWORD = process.env.SFG_ADMIN_PASSWORD;
+if (!EMAIL || !PASSWORD) {
+  console.error('REFUSING TO RUN: no credentials provided.');
+  console.error('The self-test signs into the live book as its administrator; pass them');
+  console.error('for this run only (nothing is stored anywhere):');
+  console.error('  SFG_ADMIN_EMAIL=... SFG_ADMIN_PASSWORD=... node scripts/run-selftest.mjs [baseUrl]');
+  process.exit(1);
+}
 
 const jar = new Map();
 function cookieHeader() {
@@ -44,7 +54,7 @@ if (!session?.user?.email) {
   console.error('LOGIN FAILED', JSON.stringify(session));
   process.exit(1);
 }
-console.log('signed in as', session.user.email);
+console.log('signed in as [redacted — SFG_ADMIN_EMAIL from environment]');
 
 const started = Date.now();
 const res = await req('/api/selftest', { method: 'POST' });

@@ -10,9 +10,17 @@
 // runs this suite against it, and discards the database afterwards. The
 // suite refuses to start if the target book already has transactions, and
 // runs the setup wizard itself when pointed at a fresh database (demo off).
+//
+// CREDENTIALS: none are hardcoded — ever. A test administrator is generated
+// at random for every run and created by the setup wizard on the disposable
+// database, so a test account can never be (or look like) a real one. The
+// env overrides SFG_TEST_EMAIL / SFG_TEST_PASSWORD exist for CI pipelines
+// only; they too must point at a throwaway account on a disposable database.
+import { randomBytes } from 'node:crypto';
+
 const BASE = process.env.BASE || 'http://localhost:3000';
-const EMAIL = '[redacted]';
-const PASSWORD = '[REDACTED]';
+const EMAIL = process.env.SFG_TEST_EMAIL || `sfg-e2e-${randomBytes(6).toString('hex')}@example.invalid`;
+const PASSWORD = process.env.SFG_TEST_PASSWORD || randomBytes(24).toString('base64url');
 
 const MVR = (v) => Math.round(v * 100); // MVR -> cents
 const USD = (v) => Math.round(v * 100); // USD -> cents
@@ -56,7 +64,8 @@ async function api(path, init) {
 }
 
 console.log('SFG independent end-to-end verification');
-console.log('=======================================\n');
+console.log('=======================================');
+console.log(`test administrator generated for this run: ${EMAIL} (random, never a real account)\n`);
 
 // ---------- fresh-database bootstrap ----------
 // If the target book is unset, run the setup wizard first (demo off). This is
@@ -68,7 +77,7 @@ console.log('=======================================\n');
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        admin: { name: 'Niyaaf', email: EMAIL, password: PASSWORD },
+        admin: { name: 'SFG E2E Verification', email: EMAIL, password: PASSWORD },
         company: { name: 'Saimaa Family Group' },
         accounts: [],
         loadDemo: false,

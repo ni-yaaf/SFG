@@ -13,41 +13,145 @@
 //   for development or testing. If the book has real data, take a backup
 //   export (Settings → Backup) first — that is the supported path.
 //
-// SAFEGUARDS:
-//   1. Refuses to run without the explicit flag:  --confirm-destroy-everything
-//   2. Prints the database it will operate on (resolve DATABASE_URL first!)
-//      and a summary of what exists there, then requires the flag.
+// SAFEGUARDS — all three must hold before a single row is deleted:
+//   1. DATABASE_URL must be set explicitly, so the target is never guessed
+//      from a .env default.
+//   2. The database must IDENTIFY ITSELF as a disposable test database: a
+//      marker table written by `--mark` on exactly that database file. A
+//      confirmation flag alone is NEVER enough — pointing this script at
+//      the real book fails safely even WITH the flag, because a real book
+//      carries no marker. The marker is also bound to the database file's
+//      absolute path, so a marker from one file can never authorize
+//      deleting a different one.
+//   3. The explicit flag:  --confirm-destroy-everything
 //
-// Usage:
-//   DATABASE_URL=file:/path/to/throwaway.db node scripts/reset-test-database.mjs --confirm-destroy-everything
-import { PrismaClient } from '@prisma/client'
+// Usage (two deliberate steps — that is the point):
+//   DATABASE_URL=file:/abs/path/throwaway.db node scripts/reset-test-database.mjs --mark
+//   DATABASE_URL=file:/abs/path/throwaway.db node scripts/reset-test-database.mjs --confirm-destroy-everything
+//
+// See scripts/verify-reset-safety.sh — it proves the refusals (fresh DB,
+// real-book copy, moved marker) and the one legitimate path, end to end.
 import { rm, mkdir, readdir } from 'node:fs/promises'
 import path from 'node:path'
 
-const CONFIRM_FLAG = '--confirm-destroy-everything'
-const confirmed = process.argv.includes(CONFIRM_FLAG)
-const dbUrl = process.env.DATABASE_URL ?? '(default from .env)'
-const db = new PrismaClient()
+// Whether DATABASE_URL was EXPLICITLY provided must be captured BEFORE
+// importing @prisma/client: that import auto-loads .env into process.env, so
+// checking later would silently accept the .env default — which typically
+// points at the real book. Hence the dynamic import further down.
+const EXPLICIT_DB_URL = process.env.DATABASE_URL
 
-const counts = {
-  journalEntry: await db.journalEntry.count(),
-  journalLine: await db.journalLine.count(),
-  transaction: await db.transaction.count(),
-  bankAccount: await db.bankAccount.count(),
-  customer: await db.customer.count(),
-  supplier: await db.supplier.count(),
-  loan: await db.loan.count(),
-  sale: await db.sale.count(),
-  shipment: await db.shipment.count(),
-  exchangeRate: await db.exchangeRate.count(),
-  document: await db.document.count(),
-  auditLog: await db.auditLog.count(),
+const CONFIRM_FLAG = '--confirm-destroy-everything'
+const MARK_FLAG = '--mark'
+const MARKER_TABLE = 'SfgDisposableTestDb'
+const MARKER_VALUE = 'sfg-disposable-test-database'
+const confirmed = process.argv.includes(CONFIRM_FLAG)
+const marking = process.argv.includes(MARK_FLAG)
+
+if (!EXPLICIT_DB_URL) {
+  console.log('REFUSED — DATABASE_URL is not set.')
+  console.log('The target database must be named explicitly (an unset value would')
+  console.log('fall back to the .env default, which usually points at the real')
+  console.log('book). Re-run with:')
+  console.log('  DATABASE_URL=file:/abs/path/to/throwaway.db node scripts/reset-test-database.mjs ...')
+  process.exit(1)
+}
+
+const { PrismaClient } = await import('@prisma/client')
+
+// Resolve the SQLite file path ONCE, the same way for --mark and for the
+// reset, so the path recorded in a marker always matches this resolution.
+function resolveDbPath(raw) {
+  const p = String(raw).replace(/^file:/, '').replace(/\?.*$/, '')
+  if (path.isAbsolute(p)) return path.normalize(p)
+  // Prisma resolves relative SQLite paths against the schema directory
+  return path.normalize(path.join(process.cwd(), 'prisma', p))
+}
+const dbUrl = EXPLICIT_DB_URL
+const dbPath = resolveDbPath(dbUrl)
+// datasourceUrl pins Prisma to exactly the file named above — never a .env
+// default that the client library may have auto-loaded.
+const db = new PrismaClient({ datasourceUrl: dbUrl })
+
+// ---------------- --mark: identify a database as disposable ----------------
+// Non-destructive. Writes a single-row marker table into exactly this
+// database file, recording the file's absolute path. This is the ONLY way a
+// database becomes eligible for the destructive reset below.
+if (marking) {
+  if (confirmed) {
+    console.log('REFUSED — --mark never deletes anything; do not combine it with ' + CONFIRM_FLAG)
+    process.exit(1)
+  }
+  await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "${MARKER_TABLE}" (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    marker TEXT NOT NULL,
+    dbPath TEXT NOT NULL,
+    markedAt TEXT NOT NULL
+  )`)
+  await db.$executeRawUnsafe(`DELETE FROM "${MARKER_TABLE}"`)
+  await db.$executeRawUnsafe(
+    `INSERT INTO "${MARKER_TABLE}" (id, marker, dbPath, markedAt) VALUES (1, ?, ?, ?)`,
+    MARKER_VALUE, dbPath, new Date().toISOString(),
+  )
+  console.log('MARKED as a DISPOSABLE TEST database:')
+  console.log(`  file : ${dbPath}`)
+  console.log(`  at   : ${new Date().toISOString()}`)
+  console.log('Only this exact file may now be reset with ' + CONFIRM_FLAG + '.')
+  console.log('If this file holds anything you care about, delete the marker table')
+  console.log(`("${MARKER_TABLE}") right now.`)
+  await db.$disconnect()
+  process.exit(0)
+}
+
+// ---------------- read the marker (if any) ----------------
+let markerRow = null
+try {
+  const rows = await db.$queryRawUnsafe(`SELECT marker, dbPath, markedAt FROM "${MARKER_TABLE}" WHERE id = 1`)
+  if (Array.isArray(rows) && rows.length === 1) markerRow = rows[0]
+} catch {
+  markerRow = null // no marker table — not identified as disposable
+}
+const identified = markerRow?.marker === MARKER_VALUE
+const pathMatches = identified && path.resolve(String(markerRow.dbPath)) === path.resolve(dbPath)
+
+// Read-only inventory of the target (for the refusal summary). If the file is
+// missing or has no schema, that is another reason to refuse — never a crash.
+let counts = null
+try {
+  counts = {
+    journalEntry: await db.journalEntry.count(),
+    journalLine: await db.journalLine.count(),
+    transaction: await db.transaction.count(),
+    bankAccount: await db.bankAccount.count(),
+    customer: await db.customer.count(),
+    supplier: await db.supplier.count(),
+    loan: await db.loan.count(),
+    sale: await db.sale.count(),
+    shipment: await db.shipment.count(),
+    exchangeRate: await db.exchangeRate.count(),
+    document: await db.document.count(),
+    auditLog: await db.auditLog.count(),
+  }
+} catch {
+  counts = null
+}
+if (!counts) {
+  console.log('================================================================')
+  console.log('SFG DESTRUCTIVE TEST-DATABASE RESET')
+  console.log('================================================================')
+  console.log(`database : ${dbUrl}`)
+  console.log(`file     : ${dbPath}`)
+  console.log('REFUSED — the database cannot be read (missing file or no schema).')
+  console.log('Nothing was deleted. Check the DATABASE_URL you passed.')
+  await db.$disconnect().catch(() => {})
+  process.exit(1)
 }
 
 console.log('================================================================')
 console.log('SFG DESTRUCTIVE TEST-DATABASE RESET')
 console.log('================================================================')
 console.log(`database : ${dbUrl}`)
+console.log(`file     : ${dbPath}`)
+console.log(`marker   : ${markerRow ? `${MARKER_VALUE} @ ${markerRow.dbPath} (${markerRow.markedAt})` : 'ABSENT — this database does not identify itself as disposable'}`)
 console.log(`currently: ${counts.journalEntry} journal entries, ${counts.transaction} transactions,`)
 console.log(`           ${counts.customer} customers, ${counts.supplier} suppliers, ${counts.loan} loans,`)
 console.log(`           ${counts.sale} sales, ${counts.document} documents`)
@@ -58,17 +162,30 @@ console.log('document files in db/storage. It keeps only the administrator, sett
 console.log('chart of accounts, divisions and species.')
 console.log('')
 
-if (!confirmed) {
-  console.log('REFUSED — no confirmation flag.')
-  console.log(`If (and only if) this is a throwaway test database, re-run with:`)
-  console.log(`  node scripts/reset-test-database.mjs ${CONFIRM_FLAG}`)
+if (!confirmed || !identified || !pathMatches) {
+  if (!confirmed) console.log('REFUSED — no confirmation flag.')
+  if (!identified) {
+    console.log('REFUSED — this database does not identify itself as a disposable test')
+    console.log('database (no marker table). The confirmation flag alone is not enough:')
+    console.log('a real book must be unresettable even when the flag is passed.')
+  }
+  if (identified && !pathMatches) {
+    console.log(`REFUSED — the marker was written for a different database file:`)
+    console.log(`  marker says : ${markerRow.dbPath}`)
+    console.log(`  this file is: ${dbPath}`)
+  }
+  console.log('')
+  console.log('If (and only if) this is a throwaway test database, identify it first:')
+  console.log(`  DATABASE_URL=${dbUrl} node scripts/reset-test-database.mjs --mark`)
+  console.log(`then re-run with:  node scripts/reset-test-database.mjs ${CONFIRM_FLAG}`)
   console.log('')
   console.log('If this database holds REAL SFG records: do not run this script.')
   console.log('Use Settings → Backup to export first; that is the supported path.')
   process.exit(1)
 }
 
-console.log('Proceeding — confirmed destructive reset of the database above.')
+console.log('Proceeding — the database identifies itself as disposable, the marker')
+console.log('path matches this exact file, and the confirmation flag was given.')
 const result = await db.$transaction(async (tx) => {
   // business subledger rows and postings — everything, unfiltered
   const ai = await tx.aiMessage.deleteMany({})
@@ -174,6 +291,6 @@ console.log('AFTER:', JSON.stringify(after))
 // trial balance must be trivially balanced (zero lines)
 const tb = await db.journalLine.aggregate({ _sum: { debitCents: true, creditCents: true } })
 console.log('TRIAL BALANCE: debit =', tb._sum.debitCents ?? 0, 'credit =', tb._sum.creditCents ?? 0)
-console.log('users:', JSON.stringify(await db.user.findMany({ select: { email: true, name: true } })))
+console.log('users:', JSON.stringify((await db.user.findMany({ select: { email: true, name: true, role: true } })).map((u) => ({ ...u, email: u.email.replace(/^[^@]+/, (m) => m.slice(0, 1) + '***') }))))
 
 await db.$disconnect()

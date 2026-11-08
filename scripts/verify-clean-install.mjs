@@ -10,10 +10,17 @@
 //        work), backup export -> mutate -> restore -> the mutation is gone.
 //
 // Usage:  node scripts/verify-clean-install.mjs <BASE> --phase1|--phase2
+//
+// CREDENTIALS: none are hardcoded — a test administrator is generated at
+// random for every run and created by the setup wizard on the fresh
+// disposable database (env overrides SFG_TEST_EMAIL / SFG_TEST_PASSWORD are
+// for CI only, and must also be throwaway accounts).
+import { randomBytes } from 'node:crypto';
+
 const BASE = process.argv[2] || 'http://localhost:3100';
 const PHASE = process.argv.includes('--phase2') ? 2 : 1;
-const EMAIL = '[redacted]';
-const PASSWORD = '[REDACTED]';
+const EMAIL = process.env.SFG_TEST_EMAIL || `sfg-clean-${randomBytes(6).toString('hex')}@example.invalid`;
+const PASSWORD = process.env.SFG_TEST_PASSWORD || randomBytes(24).toString('base64url');
 
 let failures = 0;
 let passes = 0;
@@ -73,6 +80,7 @@ async function login(password) {
 
 console.log(`SFG clean-install verification — ${BASE} (phase ${PHASE})`);
 console.log('='.repeat(52));
+console.log(`test administrator generated for this run: ${EMAIL} (random, never a real account)`);
 
 if (PHASE === 1) {
   // ---------- 1. setup wizard on the fresh DB ----------
@@ -85,7 +93,7 @@ if (PHASE === 1) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      admin: { name: 'Niyaaf', email: EMAIL, password: PASSWORD },
+      admin: { name: 'Clean-Install Test', email: EMAIL, password: PASSWORD },
       company: { name: 'Saimaa Family Group' },
       accounts: [{ name: 'BML USD', type: 'BANK', openingCents: 100000, currency: 'USD' }],
       loadDemo: false,
@@ -97,7 +105,7 @@ if (PHASE === 1) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      admin: { name: 'Niyaaf', email: EMAIL, password: PASSWORD },
+      admin: { name: 'Clean-Install Test', email: EMAIL, password: PASSWORD },
       company: { name: 'Saimaa Family Group', address: 'Velidhoo, Noonu Atoll, Maldives', phone: '', email: '' },
       accounts: [
         { name: 'MVR Cash', type: 'CASH', bankName: '', accountNo: '', openingCents: 150000, currency: 'MVR' },
