@@ -37,7 +37,7 @@ function iconFor(key: string) {
   return ICONS[key] ?? Anchor;
 }
 
-export function AppShell({ session }: { session: { name?: string | null; email?: string | null } }) {
+export function AppShell({ session }: { session: { name?: string | null; email?: string | null; role?: string | null } }) {
   const active = useNav((s) => s.active);
   const params = useNav((s) => s.params);
   const go = useNav((s) => s.go);
@@ -74,7 +74,7 @@ export function AppShell({ session }: { session: { name?: string | null; email?:
             collapsed ? 'w-[76px]' : 'w-[268px]'
           )}
         >
-          <SidebarContent collapsed={collapsed} active={active} go={go} sessionName={session.name ?? 'SFG'} />
+          <SidebarContent collapsed={collapsed} active={active} go={go} sessionName={session.name ?? 'SFG'} sessionRole={session.role ?? null} />
         </aside>
 
         <div className="flex min-h-screen min-w-0 flex-1 flex-col">
@@ -87,7 +87,7 @@ export function AppShell({ session }: { session: { name?: string | null; email?:
               </SheetTrigger>
               <SheetContent side="left" className="w-[280px] bg-sidebar p-0 text-sidebar-foreground">
                 <SheetTitle className="sr-only">Navigation</SheetTitle>
-                <SidebarContent collapsed={false} active={active} go={go} sessionName={session.name ?? 'SFG'} />
+                <SidebarContent collapsed={false} active={active} go={go} sessionName={session.name ?? 'SFG'} sessionRole={session.role ?? null} />
               </SheetContent>
             </Sheet>
 
@@ -176,7 +176,7 @@ export function AppShell({ session }: { session: { name?: string | null; email?:
   );
 }
 
-function SidebarContent({ collapsed, active, go, sessionName }: { collapsed: boolean; active: string; go: (k: string) => void; sessionName: string }) {
+function SidebarContent({ collapsed, active, go, sessionName, sessionRole }: { collapsed: boolean; active: string; go: (k: string) => void; sessionName: string; sessionRole: string | null }) {
   const { theme, setTheme } = useTheme();
   const settings = useAppCtx((s) => s.ctx?.settings);
   const company = settings?.companyName ?? 'Saimaa Family Group';
@@ -231,7 +231,7 @@ function SidebarContent({ collapsed, active, go, sessionName }: { collapsed: boo
           {!collapsed ? (
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium">{sessionName}</p>
-              <p className="text-[10px] text-sidebar-foreground/50">Administrator</p>
+              <p className="truncate text-[10px] text-sidebar-foreground/50">{sessionRole ?? 'Administrator'}</p>
             </div>
           ) : null}
         </div>

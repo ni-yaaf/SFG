@@ -13,7 +13,7 @@ export function AppRoot({
   session,
 }: {
   mode: 'setup' | 'login' | 'app';
-  session?: { name: string | null; email: string | null };
+  session?: { name: string | null; email: string | null; role: string | null };
 }) {
   const loadCtx = useAppCtx((s) => s.load);
 
@@ -23,5 +23,13 @@ export function AppRoot({
 
   if (mode === 'setup') return <SetupWizard />;
   if (mode === 'login') return <LoginScreen />;
-  return <AppShell session={{ name: session?.name ?? 'SFG', email: session?.email ?? null }} />;
+  return (
+    <AppShell
+      session={{
+        name: session?.name ?? 'SFG',
+        email: session?.email ?? null,
+        role: session?.role ?? null,
+      }}
+    />
+  );
 }

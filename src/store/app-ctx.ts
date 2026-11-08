@@ -7,7 +7,7 @@ import { api } from '@/lib/api-client';
 // fetched once and refreshed on demand.
 
 export interface AppContext {
-  session: { name?: string | null; email?: string | null };
+  session: { name?: string | null; email?: string | null; role?: string | null };
   settings: {
     companyName: string;
     tradingName: string;
