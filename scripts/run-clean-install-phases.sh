@@ -52,6 +52,13 @@ DATABASE_URL="file:$ROOT/$DB" prisma_cli db push --skip-generate >/dev/null 2>&1
 DATABASE_URL="file:$ROOT/$DB" node scripts/reset-test-database.mjs --mark >/dev/null || { echo "marking failed"; exit 1; }
 echo "db ready (marked disposable)"
 
+# One throwaway test administrator for BOTH phases (phase 2 runs in a separate
+# process and must sign into the book phase 1 created). Generated per run,
+# passed via environment, never written to disk.
+export SFG_TEST_EMAIL="sfg-clean-$(node -e "console.log(require('crypto').randomBytes(6).toString('hex'))")@example.invalid"
+export SFG_TEST_PASSWORD="$(node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))")"
+echo "throwaway test administrator for this run: $SFG_TEST_EMAIL"
+
 echo "=== 1. start standalone, phase 1 ==="
 : > "$LOG"
 start_server

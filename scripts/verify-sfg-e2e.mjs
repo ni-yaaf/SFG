@@ -65,7 +65,7 @@ async function api(path, init) {
 
 console.log('SFG independent end-to-end verification');
 console.log('=======================================');
-console.log(`test administrator generated for this run: ${EMAIL} (random, never a real account)\n`);
+console.log(`test administrator for this run: ${EMAIL} (${process.env.SFG_TEST_EMAIL ? 'provided via SFG_TEST_EMAIL' : 'generated at random — never a real account'})\n`);
 
 // ---------- fresh-database bootstrap ----------
 // If the target book is unset, run the setup wizard first (demo off). This is

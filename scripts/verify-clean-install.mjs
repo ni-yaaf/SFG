@@ -80,7 +80,7 @@ async function login(password) {
 
 console.log(`SFG clean-install verification — ${BASE} (phase ${PHASE})`);
 console.log('='.repeat(52));
-console.log(`test administrator generated for this run: ${EMAIL} (random, never a real account)`);
+console.log(`test administrator for this run: ${EMAIL} (${process.env.SFG_TEST_EMAIL ? 'provided by the runner via SFG_TEST_EMAIL' : 'generated at random — never a real account'})`);
 
 if (PHASE === 1) {
   // ---------- 1. setup wizard on the fresh DB ----------

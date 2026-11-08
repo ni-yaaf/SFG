@@ -1,19 +1,22 @@
-SFG round 5 verification — executed against repo commit b84e4c7
-Produced: 2026-11-07 13:38:09Z
+SFG round 6 verification — executed against repo commit 7c14e52
+Produced: 2026-11-08 08:36:03Z
 
 === $ bash scripts/run-e2e-isolated.sh ===
-(disposable database: created, used, discarded — the live book is never touched)
+(disposable database: created, marked, used, discarded — the live book is never touched;
+ the test administrator is generated at random for the run)
 
 === E2E on a disposable database ===
 --- 1. fresh schema (throwaway db) ---
---- 2. standalone server on :3200 ---
+--- 2. mark it as a disposable test database ---
+--- 3. standalone server on :3200 ---
 server up after 1s
---- 3. E2E suite (wizard bootstrap + guard + tie-outs) ---
+--- 4. E2E suite (wizard bootstrap + guard + tie-outs) ---
 SFG independent end-to-end verification
 =======================================
+test administrator generated for this run: sfg-e2e-db238163ebaa@example.invalid (random, never a real account)
 
 setup wizard completed on the fresh database (demo off)
-signed in as [redacted]
+signed in as sfg-e2e-db238163ebaa@example.invalid
 
 Phase 1 — fixtures (rates, bank accounts, parties)
   fixtures ready (7 species, 3 accounts, 3 customers, 1 supplier)
@@ -96,6 +99,6 @@ Phase 4 — currency enforcement & FX completeness
 ALL CHECKS PASSED — the books tie out end to end.
 RESULT: 67 checks executed — 67 passed, 0 failed.
 (68 call sites in source; the reversal block contributes 3 on a clean run / 1 on failure, so a clean run executes 67)
---- 4. discard ---
+--- 5. discard ---
 disposable database discarded
 exit code: 0

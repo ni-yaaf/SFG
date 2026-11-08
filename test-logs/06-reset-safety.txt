@@ -1,0 +1,25 @@
+SFG round 6 verification — executed against repo commit 7c14e52
+Produced: 2026-11-08 08:36:55Z
+
+=== $ bash scripts/verify-reset-safety.sh ===
+(exercises every refusal path of the destructive reset against throwaway databases
+ in a temporary directory that is deleted afterwards; the real book is only ever
+ touched as a byte COPY that must be refused)
+
+=== reset-safety: the destructive reset must refuse everything it should ===
+work directory (deleted on exit): /tmp/sfg-reset-safety.HOzr2a
+
+  PASS  no DATABASE_URL → refused
+  PASS  unmarked DB without flag → refused
+  PASS  unmarked DB with flag → refused (flag alone is not enough)
+-- using a byte copy of the real book (/home/z/my-project/db/custom.db) as the target
+  PASS  copy of the REAL book with flag → refused
+        (and the real book is byte-identical to its untouched copy)
+  PASS  --mark identifies the throwaway as disposable
+-- seeded the marked throwaway: 1 1 (customers rates)
+  PASS  marked throwaway with flag → reset proceeds
+  PASS  seeded rows are gone after the reset (customers rates = 0 0)
+  PASS  marker from a different file → refused (path-bound)
+
+RESULT: 8 passed, 0 failed
+exit code: 0
