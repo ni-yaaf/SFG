@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // SFG ops — print the state of the live dev DB (users, key encryption, counts).
 // Read-only. Never prints secret values — only their storage format — and
-// masks email addresses so the output is safe to keep in committed logs.
+// masks email addresses AND account names so the output is safe to keep in
+// committed logs (no personal data at all).
 import { Database } from 'bun:sqlite';
 
 const db = new Database('db/custom.db', { readonly: true });
 const all = (sql) => db.query(sql).all();
 const maskEmail = (e) => String(e ?? '').replace(/^[^@]+/, (m) => m.slice(0, 1) + '***');
+const maskName = (n) => String(n ?? '').replace(/\S+/g, (w) => w.slice(0, 1) + '***');
 
-const users = all('SELECT email, name, role FROM User').map((u) => ({ ...u, email: maskEmail(u.email) }));
+const users = all('SELECT email, name, role FROM User').map((u) => ({ ...u, email: maskEmail(u.email), name: maskName(u.name) }));
 const settings = all('SELECT companyName, aiProvider, geminiModel, theme, demoLoaded, CASE WHEN substr(geminiApiKey,1,7)="enc:v1:" THEN "ENCRYPTED(len="||length(geminiApiKey)||")" WHEN geminiApiKey="" THEN "empty" ELSE "PLAINTEXT(len="||length(geminiApiKey)||")!" END AS geminiKeyStorage, lastBackupAt FROM Settings');
 const rates = all('SELECT date, rateBp, source FROM ExchangeRate ORDER BY date');
 const counts = {};

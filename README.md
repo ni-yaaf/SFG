@@ -58,8 +58,10 @@ bash scripts/run-e2e-isolated.sh                 # E2E suite on a DISPOSABLE dat
                                                 #   database is discarded automatically
 bash scripts/run-clean-install-phases.sh         # fresh DB + standalone server: wizard/auth/currency guard (19),
                                                 #   then restart: persistence + backup→mutate→restore (10)
-bash scripts/verify-reset-safety.sh              # proves the destructive reset refuses real/unmarked/moved-marker
-                                                #   databases and resets only a properly marked throwaway
+bash scripts/verify-reset-safety.sh              # proves the destructive reset refuses every attack path:
+                                                #   unmarked/moved-marker DBs, the real book itself, a byte copy of
+                                                #   it, non-designated locations, a forged marker, a symlink — and
+                                                #   resets only a properly marked throwaway
 node scripts/verify-sfg-e2e.mjs [baseUrl]        # the E2E suite alone (refuses a book that already has transactions)
 node scripts/verify-clean-install.mjs <url> --phase1|--phase2  # the phases alone
 ```
@@ -76,12 +78,18 @@ generate a random throwaway administrator per run (`SFG_TEST_EMAIL` /
 exist anywhere in these scripts, and log output redacts the live account.
 
 **Destructive reset**: `scripts/reset-test-database.mjs` deletes ALL business
-records in whatever database it is pointed at, so it refuses to run unless
-the database itself identifies it is disposable: run it once with `--mark` on
-the throwaway database (a marker table bound to that exact file's path), then
-run it with `--confirm-destroy-everything`. A confirmation flag alone is
-never enough — a real book has no marker and is refused even WITH the flag,
-which `scripts/verify-reset-safety.sh` demonstrates end to end. Never mark a
+records in whatever database it is pointed at, so it is deliberately almost
+impossible to point at anything real. It refuses to run unless ALL of these
+hold: an explicit `DATABASE_URL`; a target inside a designated disposable-test
+location (`e2e-test/`, `clean-test/` or the system temp dir — the live book
+under `db/` is refused outright, symlinks are resolved, and the rule applies
+to `--mark` and the reset alike); a marker table written by `--mark` while
+that database was still **empty** (`--mark` refuses any database that already
+has a single row, so a byte copy of the real book can never be marked), the
+marker bound to that exact file's path; and `--confirm-destroy-everything`.
+`scripts/verify-reset-safety.sh` demonstrates every refusal path end to end —
+including marking the real book itself, marking a byte copy of it, and a
+hand-forged perfect marker outside the designated locations. Never mark a
 database that holds real SFG records; export a backup instead.
 
 Actual execution logs for this delivery are in `test-logs/` (not just claims).

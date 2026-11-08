@@ -13,26 +13,41 @@
 //   for development or testing. If the book has real data, take a backup
 //   export (Settings → Backup) first — that is the supported path.
 //
-// SAFEGUARDS — all three must hold before a single row is deleted:
+// SAFEGUARDS — before a single row is deleted, ALL of these must hold:
 //   1. DATABASE_URL must be set explicitly, so the target is never guessed
 //      from a .env default.
-//   2. The database must IDENTIFY ITSELF as a disposable test database: a
-//      marker table written by `--mark` on exactly that database file. A
-//      confirmation flag alone is NEVER enough — pointing this script at
-//      the real book fails safely even WITH the flag, because a real book
-//      carries no marker. The marker is also bound to the database file's
-//      absolute path, so a marker from one file can never authorize
-//      deleting a different one.
-//   3. The explicit flag:  --confirm-destroy-everything
+//   2. The target must live in a DESIGNATED disposable-test location:
+//      <root>/e2e-test/, <root>/clean-test/ or the system temp directory.
+//      Everything else — most importantly the live book under <root>/db/ —
+//      is refused outright, for --mark and for the reset alike. There is no
+//      flag, marker or flag combination that can override this: the tool is
+//      deliberately unpointable at anything that is not a throwaway.
+//   3. The database must IDENTIFY ITSELF as a disposable test database: a
+//      marker table written by `--mark` on exactly that database file, while
+//      that database was still EMPTY (--mark refuses any database that
+//      already has a single row — so a copy of the real book can never be
+//      marked, no matter where it is placed). The marker is also bound to
+//      the file's absolute path, so a marker from one file can never
+//      authorize deleting a different one.
+//   4. The explicit flag:  --confirm-destroy-everything
 //
-// Usage (two deliberate steps — that is the point):
-//   DATABASE_URL=file:/abs/path/throwaway.db node scripts/reset-test-database.mjs --mark
-//   DATABASE_URL=file:/abs/path/throwaway.db node scripts/reset-test-database.mjs --confirm-destroy-everything
+// Usage (three deliberate steps — that is the point):
+//   # 1. create a fresh, EMPTY throwaway database inside a designated location:
+//   DATABASE_URL=file:/tmp/sfg-throwaway.db prisma db push --skip-generate
+//   # 2. identify it as disposable (only possible while it is still empty):
+//   DATABASE_URL=file:/tmp/sfg-throwaway.db node scripts/reset-test-database.mjs --mark
+//   # 3. when you are done with it:
+//   DATABASE_URL=file:/tmp/sfg-throwaway.db node scripts/reset-test-database.mjs --confirm-destroy-everything
 //
-// See scripts/verify-reset-safety.sh — it proves the refusals (fresh DB,
-// real-book copy, moved marker) and the one legitimate path, end to end.
+// See scripts/verify-reset-safety.sh — it proves every refusal path (fresh
+// DB, real-book copy, the real book itself, a marked-then-copied book, a
+// hand-forged marker, a symlink aimed at the real book) and the one
+// legitimate path, end to end.
 import { rm, mkdir, readdir } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
+import { fileURLToPath } from 'node:url'
 
 // Whether DATABASE_URL was EXPLICITLY provided must be captured BEFORE
 // importing @prisma/client: that import auto-loads .env into process.env, so
@@ -68,19 +83,112 @@ function resolveDbPath(raw) {
 }
 const dbUrl = EXPLICIT_DB_URL
 const dbPath = resolveDbPath(dbUrl)
+
+// ---- location enforcement: designated disposable-test locations only -----
+// Applies to --mark AND to the destructive reset alike, and to the literal
+// path AND its symlink-resolved real path (a symlink from a designated
+// directory aimed at the real book is still refused). This closes the
+// "just --mark the real book first" loophole: a database outside these
+// directories can neither be marked nor reset, with any combination of flags.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const LIVE_BOOK_DIR = path.join(ROOT, 'db')
+const DESIGNATED_DIRS = [
+  path.join(ROOT, 'e2e-test'), // scripts/run-e2e-isolated.sh throwaway workspace
+  path.join(ROOT, 'clean-test'), // scripts/run-clean-install-phases.sh throwaway workspace
+  os.tmpdir(), // one-shot harnesses (scripts/verify-reset-safety.sh, mktemp -d)
+]
+const within = (dir, p) => {
+  const d = path.resolve(dir)
+  const f = path.resolve(p)
+  return f === d || f.startsWith(d + path.sep)
+}
+let realDbPath = dbPath
+try {
+  realDbPath = realpathSync(dbPath)
+} catch {
+  // file does not exist yet (e.g. --mark on a not-yet-pushed path) — the
+  // literal path is checked instead
+}
+
+if (within(LIVE_BOOK_DIR, dbPath) || within(LIVE_BOOK_DIR, realDbPath)) {
+  console.log(`REFUSED — ${dbPath} is the live book location (${LIVE_BOOK_DIR}).`)
+  console.log('The real SFG database can NEVER be marked or reset by this script —')
+  console.log('not with --mark, not with ' + CONFIRM_FLAG + ', not with any combination')
+  console.log('of flags, and not through a symlink either. If you need to empty the')
+  console.log('real book, export a backup first (Settings → Backup) and reconsider.')
+  process.exit(1)
+}
+if (!DESIGNATED_DIRS.some((d) => within(d, dbPath)) || !DESIGNATED_DIRS.some((d) => within(d, realDbPath))) {
+  console.log(`REFUSED — ${dbPath} is not in a designated disposable-test location.`)
+  console.log('--mark and the destructive reset only operate on databases inside:')
+  for (const d of DESIGNATED_DIRS) console.log(`  ${d}${path.sep}`)
+  console.log('There is deliberately no way to point this tool at any other database,')
+  console.log('so neither a typo nor a wrong DATABASE_URL nor a hand-forged marker can')
+  console.log('ever reach the real book. If you need a fresh throwaway, create it with')
+  console.log('`prisma db push` inside one of the directories above.')
+  process.exit(1)
+}
+
 // datasourceUrl pins Prisma to exactly the file named above — never a .env
 // default that the client library may have auto-loaded.
 const db = new PrismaClient({ datasourceUrl: dbUrl })
 
 // ---------------- --mark: identify a database as disposable ----------------
-// Non-destructive. Writes a single-row marker table into exactly this
-// database file, recording the file's absolute path. This is the ONLY way a
-// database becomes eligible for the destructive reset below.
+// Non-destructive, but heavily restricted (this is where the old version had
+// a loophole — it would mark ANY database, including a copy of the real
+// book). Two rules now apply:
+//   a) the location rules above (designated test directories only, never
+//      db/, never outside the allowlist — checked before anything is read);
+//   b) the database must STILL BE EMPTY: not a single row in any table.
+//      A byte copy of the real book — which holds the account, settings,
+//      chart of accounts, rates and audit history — therefore can never be
+//      marked, even inside a designated directory, even by hand.
 if (marking) {
   if (confirmed) {
     console.log('REFUSED — --mark never deletes anything; do not combine it with ' + CONFIRM_FLAG)
     process.exit(1)
   }
+
+  // Already marked for exactly this file? Idempotent — nothing to do.
+  let existing = null
+  try {
+    const rows = await db.$queryRawUnsafe(`SELECT marker, dbPath, markedAt FROM "${MARKER_TABLE}" WHERE id = 1`)
+    if (Array.isArray(rows) && rows.length === 1) existing = rows[0]
+  } catch {
+    existing = null
+  }
+  if (existing && existing.marker === MARKER_VALUE && path.resolve(String(existing.dbPath)) === path.resolve(dbPath)) {
+    console.log('Already marked as a DISPOSABLE TEST database — nothing to do:')
+    console.log(`  file : ${dbPath}`)
+    console.log(`  at   : ${existing.markedAt}`)
+    await db.$disconnect()
+    process.exit(0)
+  }
+
+  // Emptiness check: a database may only be marked while it has NO data.
+  const tables = await db
+    .$queryRawUnsafe(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '${MARKER_TABLE}' AND name <> '_prisma_migrations'`)
+    .then((rows) => rows.map((r) => String(r.name)).filter((n) => /^[A-Za-z0-9_]+$/.test(n)))
+  const nonEmpty = []
+  for (const t of tables) {
+    const c = Number((await db.$queryRawUnsafe(`SELECT count(*) AS c FROM "${t}"`))[0]?.c ?? 0)
+    if (c > 0) nonEmpty.push(`${t} (${c} rows)`)
+  }
+  if (nonEmpty.length > 0) {
+    console.log('REFUSED — this database is not empty, so it can never be marked.')
+    console.log('Only a database with NO rows in ANY table can be identified as')
+    console.log('disposable. That is deliberate: a byte copy of the real book — or any')
+    console.log('database that already holds records — must never become resettable,')
+    console.log('even inside a designated test directory, even with every flag given.')
+    console.log('tables that already hold rows:')
+    for (const t of nonEmpty.slice(0, 8)) console.log(`  ${t}`)
+    if (nonEmpty.length > 8) console.log(`  … and ${nonEmpty.length - 8} more`)
+    console.log('If this is genuinely a throwaway, recreate it fresh (prisma db push)')
+    console.log('and mark the fresh, empty database instead.')
+    await db.$disconnect()
+    process.exit(1)
+  }
+
   await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "${MARKER_TABLE}" (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     marker TEXT NOT NULL,
@@ -291,6 +399,6 @@ console.log('AFTER:', JSON.stringify(after))
 // trial balance must be trivially balanced (zero lines)
 const tb = await db.journalLine.aggregate({ _sum: { debitCents: true, creditCents: true } })
 console.log('TRIAL BALANCE: debit =', tb._sum.debitCents ?? 0, 'credit =', tb._sum.creditCents ?? 0)
-console.log('users:', JSON.stringify((await db.user.findMany({ select: { email: true, name: true, role: true } })).map((u) => ({ ...u, email: u.email.replace(/^[^@]+/, (m) => m.slice(0, 1) + '***') }))))
+console.log('users:', JSON.stringify((await db.user.findMany({ select: { email: true, name: true, role: true } })).map((u) => ({ ...u, email: u.email.replace(/^[^@]+/, (m) => m.slice(0, 1) + '***'), name: u.name.replace(/\S+/g, (w) => w.slice(0, 1) + '***') }))))
 
 await db.$disconnect()
