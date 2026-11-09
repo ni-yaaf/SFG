@@ -4,7 +4,11 @@
 # ends, so the standalone server and its checks must share one call).
 #
 # The throwaway database it creates is marked as a disposable test database
-# (the identification reset-test-database.mjs requires).
+# (the identification reset-test-database.mjs requires), and the server runs
+# with its OWN disposable document storage directory
+# (SFG_STORAGE_DIR=clean-test/storage) so test uploads can never mix with,
+# and test tooling can never delete, the production document store in
+# db/storage.
 #
 # Usage: bash scripts/run-clean-install-phases.sh
 set -uo pipefail
@@ -33,6 +37,7 @@ start_server() {
   NODE_ENV=production PORT=3100 HOSTNAME=127.0.0.1 \
     DATABASE_URL="file:$ROOT/$DB" \
     NEXTAUTH_SECRET="$(cat $SECRET_FILE)" \
+    SFG_STORAGE_DIR="$ROOT/clean-test/storage" \
     node .next/standalone/server.js >> "$LOG" 2>&1 &
   SERVER_PID=$!
 }
@@ -48,6 +53,7 @@ echo "=== 0. fresh throwaway DB ==="
 mkdir -p clean-test
 [ -s "$SECRET_FILE" ] || node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))" > "$SECRET_FILE"
 rm -f "$DB"
+rm -rf clean-test/storage # own disposable document storage, fresh per run
 DATABASE_URL="file:$ROOT/$DB" prisma_cli db push --skip-generate >/dev/null 2>&1 || { echo "db push failed"; exit 1; }
 DATABASE_URL="file:$ROOT/$DB" node scripts/reset-test-database.mjs --mark >/dev/null || { echo "marking failed"; exit 1; }
 echo "db ready (marked disposable)"

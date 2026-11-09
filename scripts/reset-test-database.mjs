@@ -30,6 +30,15 @@
 //      the file's absolute path, so a marker from one file can never
 //      authorize deleting a different one.
 //   4. The explicit flag:  --confirm-destroy-everything
+//   5. Document FILES are only removed from a storage directory that can be
+//      VERIFIED to sit inside the SAME designated disposable-test
+//      environment as the target database (SFG_STORAGE_DIR if given — that
+//      is what the app server itself uses — else the conventional
+//      <db-dir>/storage). The production store under db/ is never touched,
+//      and neither is any location that cannot be positively verified:
+//      unverifiable means the files are left exactly as they are. Symlinks
+//      are resolved, so a "storage" link aimed at the production store is
+//      refused too. See the storage-isolation checks in verify-reset-safety.sh.
 //
 // Usage (three deliberate steps — that is the point):
 //   # 1. create a fresh, EMPTY throwaway database inside a designated location:
@@ -266,7 +275,10 @@ console.log(`           ${counts.sale} sales, ${counts.document} documents`)
 console.log('')
 console.log('This will PERMANENTLY DELETE all of the above plus trips, inventory,')
 console.log('shipments, rates, AI chats, audit history and ref counters, and the')
-console.log('document files in db/storage. It keeps only the administrator, settings,')
+console.log('document files in this database\'s own DISPOSABLE storage directory —')
+console.log('only if that directory verifiably belongs to the same test environment')
+console.log('as the database. The production document store (db/storage) is NEVER')
+console.log('touched by this script. It keeps only the administrator, settings,')
 console.log('chart of accounts, divisions and species.')
 console.log('')
 
@@ -360,20 +372,77 @@ const result = await db.$transaction(async (tx) => {
 })
 console.log('DELETED:', JSON.stringify(result))
 
-// orphaned document files: the records are gone, so the files must go too
-const storageDir = path.join(process.cwd(), 'db', 'storage')
-let filesRemoved = 0
-try {
-  const entriesList = await readdir(storageDir)
-  if (entriesList.length > 0) {
-    await rm(storageDir, { recursive: true })
-    await mkdir(storageDir, { recursive: true })
-    filesRemoved = entriesList.length
+// ---- orphaned document files: same-environment verification REQUIRED ----
+// The document ROWS are gone, so their files would be orphans. But physical
+// files are only removed from a storage directory that verifiably belongs
+// to the SAME disposable-test environment as the database that was just
+// reset — never from a global CWD-based path (the old behaviour deleted
+// <cwd>/db/storage, i.e. the PRODUCTION store, after resetting a /tmp or
+// e2e-test database; that is exactly what this block now makes impossible):
+//   - the disposable environment of this database is: the project test
+//     workspace containing it (e2e-test/, clean-test/), or — for a database
+//     inside the system temp directory — its own private subdirectory
+//     (a mktemp-style working dir). A database sitting directly in the temp
+//     root has NO verifiable environment, so its file cleanup is skipped;
+//   - the storage candidate is SFG_STORAGE_DIR if set (that is the directory
+//     the app server itself was pointed at by run-e2e-isolated.sh /
+//     run-clean-install-phases.sh, or by the operator), else the
+//     conventional <db-dir>/storage;
+//   - symlinks are resolved first: a "storage" link aimed anywhere outside
+//     the environment — e.g. at db/storage — resolves outside and is refused;
+//   - if anything fails verification, NO physical file is deleted. Orphaned
+//     files in a throwaway directory are the safe failure mode; a deleted
+//     production receipt is not.
+const projectEnvDirs = [path.join(ROOT, 'e2e-test'), path.join(ROOT, 'clean-test')]
+const tempRoot = path.resolve(os.tmpdir())
+function disposableEnvDir(p) {
+  for (const d of projectEnvDirs) if (within(d, p)) return d
+  if (within(tempRoot, p)) {
+    const dir = path.dirname(p)
+    return dir === tempRoot ? null : dir // private subdirectory only, never the shared temp root itself
   }
-} catch {
-  // no storage directory — nothing to clean
+  return null
 }
-console.log(`document files removed from db/storage: ${filesRemoved}`)
+const envDir = disposableEnvDir(realDbPath)
+const storageOverride = (process.env.SFG_STORAGE_DIR ?? '').trim()
+const storageCandidate = storageOverride
+  ? path.resolve(storageOverride)
+  : envDir
+    ? path.join(path.dirname(realDbPath), 'storage')
+    : null
+
+let storageReal = null
+if (storageCandidate) {
+  try {
+    storageReal = realpathSync(storageCandidate)
+  } catch {
+    storageReal = null // does not exist — nothing on disk to delete
+  }
+}
+
+let filesRemoved = 0
+if (!storageCandidate) {
+  console.log(`document files: no disposable storage directory can be identified for a database at ${realDbPath} — NOTHING deleted (the production db/storage is never touched by this script)`)
+} else if (!storageReal) {
+  console.log(`document files: ${storageCandidate} does not exist — nothing to delete`)
+} else if (within(LIVE_BOOK_DIR, storageReal)) {
+  console.log(`REFUSED to delete document files: ${storageCandidate} resolves to the PRODUCTION document store (${storageReal}).`)
+  console.log('No physical files were touched. Point SFG_STORAGE_DIR at the disposable')
+  console.log('environment\'s own storage directory (e.g. e2e-test/storage) instead.')
+} else if (!envDir || !within(envDir, storageReal) || storageReal === path.resolve(envDir)) {
+  console.log(`REFUSED to delete document files: ${storageCandidate} (resolves to ${storageReal}) is not verifiably inside the same disposable-test environment as the database (${envDir ?? 'environment unverifiable'}).`)
+  console.log('No physical files were touched — leaving files behind is the safe failure mode.')
+} else {
+  const entriesList = await readdir(storageReal)
+  if (entriesList.length > 0) {
+    await rm(storageReal, { recursive: true })
+    await mkdir(storageReal, { recursive: true })
+    filesRemoved = entriesList.length
+    console.log(`document files removed from this environment's disposable storage directory ${storageReal}: ${filesRemoved}`)
+  } else {
+    console.log(`document files: disposable storage directory ${storageReal} was already empty`)
+  }
+}
 
 // ---- verify final state ----
 const after = {

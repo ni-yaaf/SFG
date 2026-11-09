@@ -4,13 +4,16 @@ import { db } from '@/lib/db';
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, isSafeInline, checkMagic, mimeFor } from '@/lib/filetypes';
+import { storageDir } from '@/lib/storage-dir';
 
 // GET /api/documents/[id]?download=1 — auth-gated file access
 // PATCH — attach/detach (JSON), or replace the file (multipart/form-data:
 //        action=replace + file). The body is read exactly once — as JSON or
 //        as form data, never both.
 // DELETE — remove the record AND its physical file from storage
-const STORAGE_DIR = path.join(process.cwd(), 'db', 'storage');
+// Storage location: db/storage in production, or the disposable test
+// directory named by SFG_STORAGE_DIR (see src/lib/storage-dir.ts).
+const STORAGE_DIR = storageDir();
 
 /** Resolve a storage key to an absolute path, refusing anything that would
  *  escape the storage directory (defence in depth — storage keys are

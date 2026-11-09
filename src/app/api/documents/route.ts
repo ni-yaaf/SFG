@@ -5,11 +5,14 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_UPLOAD_BYTES, ALLOWED_EXTENSIONS, isAllowedUpload, checkMagic, mimeFor } from '@/lib/filetypes';
+import { storageDir } from '@/lib/storage-dir';
 
-// Documents live outside the app tree under db/storage and are served only
-// through the authenticated /api/documents/[id] endpoint.
+// Documents live outside the app tree (db/storage in production; a disposable
+// test environment may point its server at its own directory via
+// SFG_STORAGE_DIR — see src/lib/storage-dir.ts) and are served only through
+// the authenticated /api/documents/[id] endpoint.
 
-const STORAGE_DIR = path.join(process.cwd(), 'db', 'storage');
+const STORAGE_DIR = storageDir();
 const MAX_BYTES = MAX_UPLOAD_BYTES; // 8 MB per file
 
 export const GET = guard(async (req: NextRequest) => {
@@ -19,7 +22,9 @@ export const GET = guard(async (req: NextRequest) => {
   if (transactionId) where.transactionId = transactionId;
   const rows = await db.document.findMany({ where, orderBy: { createdAt: 'desc' } });
   const storageBytes = rows.reduce((s, d) => s + d.sizeBytes, 0);
-  return ok({ rows, storageBytes, storageDir: 'db/storage (server-side, auth-gated)' });
+  // Label for informational display only — never the actual (absolute) path.
+  const storageLabel = process.env.SFG_STORAGE_DIR ? 'test storage directory' : 'db/storage';
+  return ok({ rows, storageBytes, storageDir: `${storageLabel} (server-side, auth-gated)` });
 });
 
 export const POST = guard(async (req: NextRequest) => {

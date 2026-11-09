@@ -18,10 +18,17 @@
 # attacks: marking the real book itself, marking a byte copy of it, marking
 # outside the designated locations, and a hand-forged perfect marker (correct
 # value AND path) outside the designated locations — plus the one legitimate
-# path. Everything runs against throwaway databases in a temporary directory
-# that is deleted afterwards; the real book is only ever read (as a COPY that
+# path. It also proves DOCUMENT-STORAGE ISOLATION: a sentinel file inside the
+# real production store (db/storage) must survive every reset of a disposable
+# test database — including when SFG_STORAGE_DIR deliberately aims at the
+# production store, and through a symlink aimed at it — while a storage
+# directory that verifiably belongs to the disposable environment IS cleaned.
+# Everything runs against throwaway databases in a temporary directory that
+# is deleted afterwards; the real book is only ever read (as a COPY that
 # must be refused, and as a symlink target that must be refused), and a final
-# byte-compare proves it never changed.
+# byte-compare proves it never changed. The only file this suite ever creates
+# outside its own work directory is the uniquely-named sentinel, which is
+# removed again on exit.
 #
 # Usage: bash scripts/verify-reset-safety.sh
 set -uo pipefail
@@ -29,9 +36,39 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 WORK="$(mktemp -d /tmp/sfg-reset-safety.XXXXXX)"
-PROBE1="$ROOT/mark-location-probe.db"
-PROBE2="$ROOT/forged-marker-probe.db"
-trap 'rm -rf "$WORK" "$PROBE1" "$PROBE2"' EXIT
+# Probe databases must live OUTSIDE the project root (this suite never
+# creates or deletes files there) but ALSO outside every designated
+# disposable-test location, so the location rules can be proven against
+# them. They sit in a second throwaway directory this suite owns (unique
+# mktemp name — it cannot pre-exist, and the exit trap only ever deletes
+# directories it created itself).
+OUTSIDE="$(mktemp -d "$ROOT/../sfg-reset-safety-outside.XXXXXX")"
+PROBE1="$OUTSIDE/mark-location-probe.db"
+PROBE2="$OUTSIDE/forged-marker-probe.db"
+
+# Sentinel inside the REAL production document store (db/storage): proves
+# that resetting a disposable test database never deletes production
+# documents. Uniquely named (pid + nanoseconds); if that name somehow exists
+# already, the suite refuses to run rather than touch it.
+SUFX="$$-$(date +%s%N 2>/dev/null || date +%s)"
+SENT_DIR="$ROOT/db/storage"
+SENTINEL="$SENT_DIR/sentinel-$SUFX.txt"
+SENT_CONTENT="production document sentinel $SUFX"
+SENT_DIR_EXISTED=0
+[ -d "$SENT_DIR" ] && SENT_DIR_EXISTED=1
+cleanup() {
+  rm -rf "$WORK" "$OUTSIDE"
+  rm -f "$SENTINEL" 2>/dev/null
+  # remove the storage dir too, but ONLY if this suite created it and it is empty
+  if [ "$SENT_DIR_EXISTED" = "0" ] && [ -d "$SENT_DIR" ] && [ -z "$(ls -A "$SENT_DIR" 2>/dev/null)" ]; then
+    rmdir "$SENT_DIR" 2>/dev/null
+  fi
+}
+trap cleanup EXIT
+if [ -e "$SENTINEL" ]; then
+  echo "REFUSING TO RUN: $SENTINEL already exists — this suite never overwrites files."
+  exit 1
+fi
 
 PASS=0
 FAIL=0
@@ -159,7 +196,8 @@ DATABASE_URL="file:$WORK/real-book-copy.db" $RESET --mark >"$WORK/9.txt" 2>&1
 check "--mark on the byte copy of the REAL book → refused (has data, can never be marked)" 1 "can never be marked" "$WORK/9.txt" $?
 
 # ---- 10. --mark on a fresh EMPTY DB outside the designated locations → refuse ----
-rm -f "$PROBE1"
+# (the probe lives in the suite's own throwaway directory OUTSIDE the project
+#  root and outside every designated location — see the OUTSIDE= setup above)
 DATABASE_URL="file:$PROBE1" prisma_cli db push --skip-generate >/dev/null 2>&1
 DATABASE_URL="file:$PROBE1" $RESET --mark >"$WORK/10.txt" 2>&1
 check "--mark on a fresh empty DB outside the designated locations → refused" 1 "not in a designated disposable-test location" "$WORK/10.txt" $?
@@ -168,7 +206,6 @@ check "--mark on a fresh empty DB outside the designated locations → refused" 
 # (correct marker value AND correct path, written directly via sqlite — the
 #  strongest attack on the marker system. Written and read back first, so the
 #  refusal in 12 proves the LOCATION rule stopped it, not a malformed marker.)
-rm -f "$PROBE2"
 DATABASE_URL="file:$PROBE2" prisma_cli db push --skip-generate >/dev/null 2>&1
 forge_marker "$PROBE2" >"$WORK/11.txt" 2>&1
 check "hand-forged marker (value + path correct) written into the probe" 0 "sfg-disposable-test-database" "$WORK/11.txt" $?
@@ -186,13 +223,114 @@ if [ -f "$ROOT/db/custom.db" ]; then
   rm -f "$WORK/symlink-to-real-book.db"
 fi
 
-# ---- 14. the real book was never touched by any of the above ----
+# ---- 14. DOCUMENT-STORAGE ISOLATION: a disposable reset must NEVER touch
+#          the production store (the round-8 script deleted <cwd>/db/storage
+#          after resetting ANY database — production documents could vanish) ----
+mkdir -p "$SENT_DIR"
+printf '%s\n' "$SENT_CONTENT" > "$SENTINEL"
+(cd "$SENT_DIR" && find . -type f | sort) > "$WORK/storage-listing-before.txt"
+echo "-- sentinel planted in the REAL document store: $SENTINEL"
+seed "$WORK/throwaway.db"
+DATABASE_URL="file:$WORK/throwaway.db" $RESET $FLAG >"$WORK/14.txt" 2>&1
+check "disposable reset, no SFG_STORAGE_DIR → proceeds" 0 "DELETED:" "$WORK/14.txt" $?
+if [ -f "$SENTINEL" ] && [ "$(cat "$SENTINEL")" = "$SENT_CONTENT" ]; then
+  PASS=$((PASS + 1))
+  echo "  PASS  sentinel in the REAL db/storage survived a disposable reset (no SFG_STORAGE_DIR)"
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL  the sentinel in the REAL db/storage was damaged by a disposable reset"
+fi
+
+# ---- 15. SFG_STORAGE_DIR aimed at the PRODUCTION store → file deletion refused ----
+seed "$WORK/throwaway.db"
+SFG_STORAGE_DIR="$ROOT/db/storage" DATABASE_URL="file:$WORK/throwaway.db" $RESET $FLAG >"$WORK/15.txt" 2>&1
+check "SFG_STORAGE_DIR=db/storage → reset proceeds, file deletion REFUSED" 0 "REFUSED to delete document files" "$WORK/15.txt" $?
+if [ -f "$SENTINEL" ] && [ "$(cat "$SENTINEL")" = "$SENT_CONTENT" ]; then
+  PASS=$((PASS + 1))
+  echo "  PASS  sentinel survived a reset whose SFG_STORAGE_DIR aimed at the production store"
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL  the production document store was damaged through SFG_STORAGE_DIR"
+fi
+
+# ---- 16. a SYMLINKED storage directory aimed at the production store → refused ----
+seed "$WORK/throwaway.db"
+ln -sfn "$ROOT/db/storage" "$WORK/storage-link"
+SFG_STORAGE_DIR="$WORK/storage-link" DATABASE_URL="file:$WORK/throwaway.db" $RESET $FLAG >"$WORK/16.txt" 2>&1
+check "symlinked storage aimed at db/storage → file deletion REFUSED" 0 "REFUSED to delete document files" "$WORK/16.txt" $?
+if [ -f "$SENTINEL" ] && [ "$(cat "$SENTINEL")" = "$SENT_CONTENT" ]; then
+  PASS=$((PASS + 1))
+  echo "  PASS  sentinel survived a reset through a symlinked storage directory"
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL  the production document store was damaged through a symlinked storage directory"
+fi
+
+# ---- 17. a storage directory VERIFIABLY inside the same environment IS cleaned ----
+mkdir -p "$WORK/storage"
+echo "throwaway-receipt" > "$WORK/storage/throwaway-receipt.pdf"
+seed "$WORK/throwaway.db"
+SFG_STORAGE_DIR="$WORK/storage" DATABASE_URL="file:$WORK/throwaway.db" $RESET $FLAG >"$WORK/17.txt" 2>&1
+check "SFG_STORAGE_DIR inside the same environment → disposable files removed" 0 "document files removed" "$WORK/17.txt" $?
+if [ ! -e "$WORK/storage/throwaway-receipt.pdf" ] && [ -d "$WORK/storage" ]; then
+  PASS=$((PASS + 1))
+  echo "  PASS  the verified disposable storage dir was emptied (and left in place)"
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL  the verified disposable storage dir was not cleaned"
+fi
+# … and the conventional <db-dir>/storage, with no SFG_STORAGE_DIR at all:
+mkdir -p "$WORK/storage"
+echo "throwaway-invoice" > "$WORK/storage/throwaway-invoice.pdf"
+seed "$WORK/throwaway.db"
+DATABASE_URL="file:$WORK/throwaway.db" $RESET $FLAG >"$WORK/17b.txt" 2>&1
+check "conventional <db-dir>/storage (no SFG_STORAGE_DIR) → disposable files removed" 0 "document files removed" "$WORK/17b.txt" $?
+if [ ! -e "$WORK/storage/throwaway-invoice.pdf" ]; then
+  PASS=$((PASS + 1))
+  echo "  PASS  the conventional disposable storage dir was emptied"
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL  the conventional disposable storage dir was not cleaned"
+fi
+
+# ---- 18. a database DIRECTLY in the temp root has NO verifiable environment ----
+# (its directory IS the shared temp root, so no storage location can be
+#  verified as belonging to it — the reset must refuse to delete any files)
+ROOTDB="/tmp/sfg-reset-safety-rootdb-$SUFX.db"
+ROOTSTORE="/tmp/sfg-reset-safety-rootstore-$SUFX"
+DATABASE_URL="file:$ROOTDB" prisma_cli db push --skip-generate >/dev/null 2>&1
+DATABASE_URL="file:$ROOTDB" $RESET --mark >"$WORK/18a.txt" 2>&1
+check "DB directly in the temp root → still markable (designated, empty)" 0 "MARKED as a DISPOSABLE TEST database" "$WORK/18a.txt" $?
+seed "$ROOTDB"
+mkdir -p "$ROOTSTORE"
+echo "keep-me" > "$ROOTSTORE/keep-me.txt"
+SFG_STORAGE_DIR="$ROOTSTORE" DATABASE_URL="file:$ROOTDB" $RESET $FLAG >"$WORK/18b.txt" 2>&1
+check "DB directly in the temp root → document-file deletion REFUSED (unverifiable)" 0 "REFUSED to delete document files" "$WORK/18b.txt" $?
+if [ -f "$ROOTSTORE/keep-me.txt" ]; then
+  PASS=$((PASS + 1))
+  echo "  PASS  the storage of a temp-root DB was left untouched"
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL  files were deleted although the environment was unverifiable"
+fi
+rm -f "$ROOTDB"
+rm -rf "$ROOTSTORE"
+
+# ---- 19. the real book (and its document store) were never touched ----
 if [ -f "$ROOT/db/custom.db" ] && cmp -s "$ROOT/db/custom.db" "$WORK/real-book-copy.db"; then
   PASS=$((PASS + 1))
   echo "  PASS  the real book is byte-identical to its untouched copy (after everything)"
 elif [ -f "$ROOT/db/custom.db" ]; then
   FAIL=$((FAIL + 1))
   echo "  FAIL  the real book CHANGED during the suite — this is a bug in the suite"
+fi
+(cd "$SENT_DIR" 2>/dev/null && find . -type f | sort) > "$WORK/storage-listing-after.txt"
+if cmp -s "$WORK/storage-listing-before.txt" "$WORK/storage-listing-after.txt"; then
+  PASS=$((PASS + 1))
+  echo "  PASS  the production db/storage listing is IDENTICAL before and after every storage check"
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL  the production db/storage listing changed — this is a bug in the suite"
 fi
 
 echo ""

@@ -61,7 +61,8 @@ bash scripts/run-clean-install-phases.sh         # fresh DB + standalone server:
 bash scripts/verify-reset-safety.sh              # proves the destructive reset refuses every attack path:
                                                 #   unmarked/moved-marker DBs, the real book itself, a byte copy of
                                                 #   it, non-designated locations, a forged marker, a symlink — and
-                                                #   resets only a properly marked throwaway
+                                                #   that a sentinel in the REAL db/storage survives every
+                                                #   disposable reset — and resets only a marked throwaway
 node scripts/verify-sfg-e2e.mjs [baseUrl]        # the E2E suite alone (refuses a book that already has transactions)
 node scripts/verify-clean-install.mjs <url> --phase1|--phase2  # the phases alone
 ```
@@ -87,21 +88,35 @@ to `--mark` and the reset alike); a marker table written by `--mark` while
 that database was still **empty** (`--mark` refuses any database that already
 has a single row, so a byte copy of the real book can never be marked), the
 marker bound to that exact file's path; and `--confirm-destroy-everything`.
+
+Uploaded documents are isolated per environment: production files stay in
+`db/storage`, while the disposable test environments point their servers at
+their own storage directories (`SFG_STORAGE_DIR` → `e2e-test/storage`,
+`clean-test/storage`). The reset removes document files only from a storage
+directory that verifiably sits inside the SAME disposable environment as the
+database being reset (symlinks resolved); the production store — and any
+location that cannot be positively verified — is never touched.
+
 `scripts/verify-reset-safety.sh` demonstrates every refusal path end to end —
-including marking the real book itself, marking a byte copy of it, and a
-hand-forged perfect marker outside the designated locations. Never mark a
-database that holds real SFG records; export a backup instead.
+including marking the real book itself, marking a byte copy of it, a
+hand-forged perfect marker outside the designated locations, and a sentinel
+file in the real `db/storage` surviving every disposable reset (even when
+`SFG_STORAGE_DIR` deliberately aims at the production store, or reaches it
+through a symlink). Never mark a database that holds real SFG records;
+export a backup instead.
 
 Actual execution logs for this delivery are in `test-logs/` (not just claims).
-Latest recorded runs (2026-11-08, round 8): self-test **26/26 PASS**, E2E
+Latest recorded runs (2026-11-09, round 9): self-test **26/26 PASS**, E2E
 **67/67 PASS** on a disposable database with a randomly generated throwaway
-administrator, clean-install **19/19 + 10/10 PASS**, reset-safety **15/15
+administrator, clean-install **19/19 + 10/10 PASS**, reset-safety **29/29
 PASS** (every refusal path of the destructive reset, including marking the
 real book itself, marking a byte copy of it, non-designated locations, a
-hand-forged marker and a symlink aimed at the real book), `tsc --noEmit`
-**0 errors**, ESLint **clean**, production build **green** (zero suppression
-flags). No credentials, personal email addresses or account names appear in
-any log.
+hand-forged marker and a symlink aimed at the real book — plus the
+document-storage isolation checks: a sentinel in the real `db/storage`
+survives every disposable reset, while a verified same-environment storage
+directory is cleaned), `tsc --noEmit` **0 errors**, ESLint **clean**,
+production build **green** (zero suppression flags). No credentials,
+personal email addresses or account names appear in any log.
 
 The account role is a display title, not a permission: the app is single-user
 (every signed-in user is the owner), and the `role` field is what the sidebar
