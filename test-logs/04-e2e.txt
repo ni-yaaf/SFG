@@ -1,22 +1,24 @@
-SFG round 8 verification — executed against repo commit 1afec07
-Produced: 2026-11-08 23:44:35Z
+SFG round 9 verification — executed against repo commit b87248d
+Produced: 2026-11-09T09:15:49Z
 
 === $ bash scripts/run-e2e-isolated.sh ===
 (disposable database: created, marked, used, discarded — the live book is never touched;
- the test administrator is generated at random for the run)
+ the test administrator is generated at random for the run; the server runs with its OWN
+ disposable document storage, SFG_STORAGE_DIR=e2e-test/storage, so test uploads can never
+ mix with — or let test tooling delete — the production document store in db/storage)
 
 === E2E on a disposable database ===
 --- 1. fresh schema (throwaway db) ---
 --- 2. mark it as a disposable test database ---
---- 3. standalone server on :3200 ---
+--- 3. standalone server on :3200 (own disposable storage) ---
 server up after 1s
 --- 4. E2E suite (wizard bootstrap + guard + tie-outs) ---
 SFG independent end-to-end verification
 =======================================
-test administrator for this run: sfg-e2e-87eca5c978db@example.invalid (generated at random — never a real account)
+test administrator for this run: sfg-e2e-421fb4fd2bb2@example.invalid (generated at random — never a real account)
 
 setup wizard completed on the fresh database (demo off)
-signed in as sfg-e2e-87eca5c978db@example.invalid
+signed in as sfg-e2e-421fb4fd2bb2@example.invalid
 
 Phase 1 — fixtures (rates, bank accounts, parties)
   fixtures ready (7 species, 3 accounts, 3 customers, 1 supplier)

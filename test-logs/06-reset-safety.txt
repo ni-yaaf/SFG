@@ -1,14 +1,21 @@
-SFG round 8 verification — executed against repo commit 1afec07
-Produced: 2026-11-08 23:44:53Z
+SFG round 9 verification — executed against repo commit b87248d
+Produced: 2026-11-09T09:15:49Z
 
 === $ bash scripts/verify-reset-safety.sh ===
-(exercises every refusal path of the destructive reset against throwaway databases
- in a temporary directory that is deleted afterwards; the real book is only ever
- touched as a byte COPY that must be refused — and as a symlink target that
- must be refused — with a final byte-compare proving it never changed)
+(exercises every refusal path of the destructive reset against throwaway databases in
+ temporary directories that are deleted afterwards; the real book is only ever touched
+ as a byte COPY that must be refused — and as a symlink target that must be refused —
+ with a final byte-compare proving it never changed)
+
+(round 9 adds the DOCUMENT-STORAGE ISOLATION checks: a sentinel file inside the REAL
+ db/storage must survive every disposable reset — including when SFG_STORAGE_DIR is
+ deliberately aimed at the production store, and when a symlink reaches it — while a
+ storage directory that verifiably belongs to the same disposable environment IS
+ cleaned. The suite's probe databases live in suite-owned throwaway directories,
+ never in the project root, and the exit trap never deletes a pre-existing file)
 
 === reset-safety: the destructive reset must refuse everything it should ===
-work directory (deleted on exit): /tmp/sfg-reset-safety.oiMdmf
+work directory (deleted on exit): /tmp/sfg-reset-safety.F5xiFU
 
   PASS  no DATABASE_URL → refused
   PASS  unmarked DB without flag → refused
@@ -27,7 +34,22 @@ work directory (deleted on exit): /tmp/sfg-reset-safety.oiMdmf
   PASS  hand-forged marker (value + path correct) written into the probe
   PASS  forged marker + flag, outside designated locations → refused
   PASS  --mark via a symlink aimed at the real book → refused (symlinks resolved)
+-- sentinel planted in the REAL document store: /home/z/my-project/db/storage/sentinel-3912-1794215699393892905.txt
+  PASS  disposable reset, no SFG_STORAGE_DIR → proceeds
+  PASS  sentinel in the REAL db/storage survived a disposable reset (no SFG_STORAGE_DIR)
+  PASS  SFG_STORAGE_DIR=db/storage → reset proceeds, file deletion REFUSED
+  PASS  sentinel survived a reset whose SFG_STORAGE_DIR aimed at the production store
+  PASS  symlinked storage aimed at db/storage → file deletion REFUSED
+  PASS  sentinel survived a reset through a symlinked storage directory
+  PASS  SFG_STORAGE_DIR inside the same environment → disposable files removed
+  PASS  the verified disposable storage dir was emptied (and left in place)
+  PASS  conventional <db-dir>/storage (no SFG_STORAGE_DIR) → disposable files removed
+  PASS  the conventional disposable storage dir was emptied
+  PASS  DB directly in the temp root → still markable (designated, empty)
+  PASS  DB directly in the temp root → document-file deletion REFUSED (unverifiable)
+  PASS  the storage of a temp-root DB was left untouched
   PASS  the real book is byte-identical to its untouched copy (after everything)
+  PASS  the production db/storage listing is IDENTICAL before and after every storage check
 
-RESULT: 15 passed, 0 failed
+RESULT: 29 passed, 0 failed
 exit code: 0

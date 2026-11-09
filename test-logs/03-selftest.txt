@@ -1,5 +1,5 @@
-SFG round 8 verification — executed against repo commit 1afec07
-Produced: 2026-11-08 23:44:18Z
+SFG round 9 verification — executed against repo commit b87248d
+Produced: 2026-11-09T09:15:49Z
 Target: the LIVE dev server at http://localhost:3000 (the app as the user runs it)
 Isolation: the self-test runs in ONE database transaction that is ALWAYS rolled back — nothing is written.
 Credentials: passed via SFG_ADMIN_EMAIL / SFG_ADMIN_PASSWORD for this run only — never stored, redacted in output.
@@ -116,7 +116,7 @@ Account names and emails are masked in the database-state snapshots below.
    "demo": 0
   },
   "SelfTestRun": {
-   "c": 6
+   "c": 10
   },
   "ExchangeRate": {
    "c": 0,
@@ -168,10 +168,9 @@ Account names and emails are masked in the database-state snapshots below.
 }
 
 === $ SFG_ADMIN_EMAIL=*** SFG_ADMIN_PASSWORD=*** node scripts/run-selftest.mjs http://localhost:3000 ===
-(dev server up after 3s)
 signed in as [redacted — SFG_ADMIN_EMAIL from environment]
 
-26 passed, 0 failed in 1363ms (HTTP roundtrip 2528ms)
+26 passed, 0 failed in 1554ms (HTTP roundtrip 1596ms)
 
 PASS  Debit and credit equality
 PASS  Trial balance
@@ -311,7 +310,7 @@ PASS  Unrealized FX revaluation of USD AR/AP
    "demo": 0
   },
   "SelfTestRun": {
-   "c": 7
+   "c": 11
   },
   "ExchangeRate": {
    "c": 0,

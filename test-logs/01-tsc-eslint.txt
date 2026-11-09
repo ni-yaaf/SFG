@@ -1,5 +1,5 @@
-SFG round 8 verification — executed against repo commit 1afec07
-Produced: 2026-11-08 23:43:02Z
+SFG round 9 verification — executed against repo commit b87248d
+Produced: 2026-11-09T09:15:49Z
 
 === $ node node_modules/.bin/tsc --noEmit ===
 exit code: 0 (0 errors expected — no output on success)
