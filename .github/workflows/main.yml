@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: file:./db/ci.db
+      NEXTAUTH_SECRET: ci-only-not-a-secret
+      NEXTAUTH_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # bun.lock pins exact versions. Do NOT use npm install here: it ignores
+      # bun.lock and resolves newer eslint-plugin-react-hooks, which fails lint.
+      - name: Install (locked)
+        run: bun install --frozen-lockfile
+
+      - name: Prisma client
+        run: mkdir -p db && bunx prisma generate
+
+      - name: Type check
+        run: bunx tsc --noEmit
+
+      - name: Lint
+        run: bunx eslint . --max-warnings=0
+
+      - name: Production build
+        run: bun run build
