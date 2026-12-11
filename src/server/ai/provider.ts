@@ -76,8 +76,13 @@ async function callGlm(history: ChatTurn[], digest: string): Promise<ProviderRes
     const text = res?.choices?.[0]?.message?.content ?? '';
     if (!text.trim()) return { ok: false, provider: 'glm', text: '', error: 'The analyst returned an empty response. Try again.' };
     return { ok: true, provider: 'glm', text };
-  } catch (e) {
-    return { ok: false, provider: 'glm', text: '', error: e instanceof Error ? e.message : 'Built-in analyst unavailable.' };
+  } catch {
+    return {
+      ok: false,
+      provider: 'glm',
+      text: '',
+      error: 'Built-in analyst (GLM) is not configured in this environment. Switch provider to Gemini and enter a Gemini API key in Settings → AI analyst.',
+    };
   }
 }
 

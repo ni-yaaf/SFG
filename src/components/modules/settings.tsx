@@ -219,6 +219,7 @@ export function SettingsModule() {
               <div>
                 <FieldLabel>Provider</FieldLabel>
                 <select
+                  key={settings?.aiProvider ?? 'glm'}
                   className="h-9 w-full rounded-md border bg-transparent px-2 text-sm"
                   defaultValue={settings?.aiProvider ?? 'glm'}
                   onChange={(e) => patchSettings({ aiProvider: e.target.value }, 'AI provider')}
@@ -227,7 +228,7 @@ export function SettingsModule() {
                   <option value="gemini">Gemini — needs key</option>
                 </select>
               </div>
-              <div><FieldLabel hint="Auto-tracking alias, or a specific one e.g. gemini-3.8-flash">Model (Gemini)</FieldLabel><Input defaultValue={settings?.geminiModel ?? 'gemini-flash-latest'} onBlur={(e) => patchSettings({ geminiModel: e.target.value }, 'Gemini model')} /></div>
+              <div><FieldLabel hint="Auto-tracking alias, or a specific one e.g. gemini-3.8-flash">Model (Gemini)</FieldLabel><Input key={settings?.geminiModel ?? 'gemini-flash-latest'} defaultValue={settings?.geminiModel ?? 'gemini-flash-latest'} onBlur={(e) => patchSettings({ geminiModel: e.target.value }, 'Gemini model')} /></div>
               <div className="sm:col-span-2">
                 <FieldLabel hint={settings?.geminiApiKey ? 'A key is configured (hidden). Paste a new one to replace it.' : 'Stored server-side only.'}>Gemini API key</FieldLabel>
                 <Input type="password" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} placeholder="AIza…" />

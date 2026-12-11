@@ -11,7 +11,7 @@ export const GET = guard(async () => {
   return ok({
     rows,
     provider: settings?.aiProvider ?? 'glm',
-    hasGeminiKey: !!(settings?.geminiApiKey ?? '').trim(),
+    hasGeminiKey: Boolean((settings?.geminiApiKey ?? '').trim() || process.env.GEMINI_API_KEY),
     geminiModel: settings?.geminiModel ?? 'gemini-flash-latest',
     note: 'The analyst is optional — the app is fully functional without it. It sees only a verified digest computed from the posted ledger; it can never modify anything.',
   });

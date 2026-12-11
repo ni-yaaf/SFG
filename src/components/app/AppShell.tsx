@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTheme } from 'next-themes';
+import { signOut } from 'next-auth/react';
 import { toast } from 'sonner';
 import { api, useApi } from '@/lib/api-client';
 import { MODULES, useNav } from '@/store/nav';
@@ -45,6 +46,10 @@ export function AppShell({ session }: { session: { name?: string | null; email?:
   const toggleCollapsed = useNav((s) => s.toggleCollapsed);
   const openDrawer = useNav((s) => s.setSidebar);
   const { theme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const { data: reminders, refresh: refreshReminders } = useApi<{
     items: { key: string; severity: string; title: string; detail: string; date: string | null; link: string }[];
@@ -151,7 +156,7 @@ export function AppShell({ session }: { session: { name?: string | null; email?:
             </Popover>
 
             <Button variant="outline" size="icon" aria-label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-              {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+              {mounted && theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </Button>
             <Button variant="outline" size="icon" className="hidden lg:inline-flex" aria-label="Collapse navigation" onClick={toggleCollapsed}>
               {collapsed ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
@@ -178,6 +183,10 @@ export function AppShell({ session }: { session: { name?: string | null; email?:
 
 function SidebarContent({ collapsed, active, go, sessionName, sessionRole }: { collapsed: boolean; active: string; go: (k: string) => void; sessionName: string; sessionRole: string | null }) {
   const { theme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
   const settings = useAppCtx((s) => s.ctx?.settings);
   const company = settings?.companyName ?? 'Saimaa Family Group';
   return (
@@ -243,13 +252,13 @@ function SidebarContent({ collapsed, active, go, sessionName, sessionRole }: { c
             aria-label="Toggle theme"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
           >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            {mounted && theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </Button>
           {!collapsed ? (
             <button
               className="flex items-center gap-1.5 text-[11px] text-sidebar-foreground/70 transition hover:text-sidebar-foreground"
               onClick={() => {
-                void fetch('/api/auth/signout', { method: 'POST' }).then(() => window.location.reload());
+                void signOut({ redirect: false }).then(() => window.location.reload());
               }}
             >
               <LogIn className="h-3.5 w-3.5 rotate-180" /> Sign out

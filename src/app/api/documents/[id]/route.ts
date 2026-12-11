@@ -31,7 +31,7 @@ export const GET = guard(async (req: NextRequest, { params }) => {
   if (!doc) throw new ApiError('Document not found.', 404);
   const target = storagePath(doc.storageKey);
   try {
-    const buf = await readFile(target ?? '');
+    const buf = await readFile(/*turbopackIgnore: true*/ target ?? '');
     const download = new URL(req.url).searchParams.get('download') === '1';
     // Inline display only for a safe whitelist (PDF/images); anything else
     // downloads. Content-Type is derived server-side from the extension.

@@ -3,7 +3,7 @@ import path from 'node:path';
 import '@/lib/bigmoney';
 import { PrismaClient } from '@prisma/client';
 
-if (!process.env.DATABASE_URL) {
+if (!process.env.DATABASE_URL || process.env.DATABASE_URL === 'file:/app/db/custom.db') {
   const dbDir = path.join(process.cwd(), 'db');
   try {
     fs.mkdirSync(dbDir, { recursive: true });

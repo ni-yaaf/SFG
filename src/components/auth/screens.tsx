@@ -120,6 +120,11 @@ export function SetupWizard() {
             {admin.password && admin.confirm && admin.password !== admin.confirm ? (
               <p className="text-xs text-destructive">Passwords do not match.</p>
             ) : null}
+            {!valid0 && (admin.name || admin.email || admin.password || admin.confirm) ? (
+              <p className="text-xs text-muted-foreground">
+                Enter a name (2+ chars), valid email, and matching 8+ character password to continue.
+              </p>
+            ) : null}
           </div>
         ) : null}
 
