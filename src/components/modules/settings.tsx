@@ -2,10 +2,11 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { api, downloadCsv, useApi } from '@/lib/api-client';
+import { api, useApi } from '@/lib/api-client';
 import { ConfirmButton, EmptyState, FieldLabel, InlineSpinner, SectionCard, StatusBadge } from '@/components/shared';
 import { fmtDateTime } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAppCtx } from '@/store/app-ctx';
@@ -14,12 +15,11 @@ import { useAppCtx } from '@/store/app-ctx';
 // restore, the accounting self-test suite and the audit log.
 
 export function SettingsModule() {
-  const ctx = useAppCtx((s) => s.ctx);
   const loadCtx = useAppCtx((s) => s.load);
   const { data: settings, refresh: refreshSettings } = useApi<{
     companyName: string; tradingName: string; address: string; phone: string; email: string; registrationNo: string;
     arOverdueDays: number; lowStockKg: number; notifyLoanDays: number; notifyARDays: number; notifyShipmentDays: number; notifyRecurringDays: number; notifySupplierDays: number; backupReminderDays: number;
-    aiProvider: string; geminiApiKey: string; geminiModel: string; demoLoaded: boolean;
+    aiProvider: string; geminiApiKey: string; geminiEnvConfigured?: boolean; geminiModel: string; demoLoaded: boolean;
     storage: { usedBytes: number; capBytes: number; usagePct: number };
   }>('/api/settings');
 
@@ -41,6 +41,16 @@ export function SettingsModule() {
   const [newPassword, setNewPassword] = useState('');
   // gemini
   const [geminiKey, setGeminiKey] = useState('');
+  // backup restore preview modal
+  const [restoreCandidate, setRestoreCandidate] = useState<{
+    filename: string;
+    exportedAt: string;
+    tableCount: number;
+    rowCount: number;
+    backup: Record<string, unknown>;
+  } | null>(null);
+  const [restoreConfirm, setRestoreConfirm] = useState('');
+  const [restoring, setRestoring] = useState(false);
 
   const patchSettings = async (payload: Record<string, unknown>, label: string) => {
     try {
@@ -230,9 +240,31 @@ export function SettingsModule() {
               </div>
               <div><FieldLabel hint="Auto-tracking alias, or a specific one e.g. gemini-3.8-flash">Model (Gemini)</FieldLabel><Input key={settings?.geminiModel ?? 'gemini-flash-latest'} defaultValue={settings?.geminiModel ?? 'gemini-flash-latest'} onBlur={(e) => patchSettings({ geminiModel: e.target.value }, 'Gemini model')} /></div>
               <div className="sm:col-span-2">
-                <FieldLabel hint={settings?.geminiApiKey ? 'A key is configured (hidden). Paste a new one to replace it.' : 'Stored server-side only.'}>Gemini API key</FieldLabel>
+                <FieldLabel
+                  hint={
+                    settings?.geminiApiKey
+                      ? 'A saved key is encrypted in the database. Paste a new one to replace it, or clear it.'
+                      : settings?.geminiEnvConfigured
+                        ? 'A server GEMINI_API_KEY environment variable is configured. Saving a key here overrides it.'
+                        : 'Stored encrypted server-side only.'
+                  }
+                >
+                  Gemini API key
+                </FieldLabel>
                 <Input type="password" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} placeholder="AIza…" />
-                <div className="mt-1 flex justify-end">
+                <div className="mt-1.5 flex flex-wrap justify-end gap-2">
+                  {settings?.geminiApiKey ? (
+                    <ConfirmButton
+                      label="Clear saved key"
+                      title="Remove the saved Gemini API key?"
+                      description="Clears the stored database key. If no server GEMINI_API_KEY is set, switch provider to Built-in analyst or enter another key."
+                      confirmLabel="Clear key"
+                      variant="outline"
+                      onConfirm={async () => {
+                        await patchSettings({ geminiApiKey: '' }, 'Gemini key cleared');
+                      }}
+                    />
+                  ) : null}
                   <Button size="sm" variant="outline" disabled={!geminiKey.trim()} onClick={async () => { await patchSettings({ geminiApiKey: geminiKey.trim() }, 'Gemini key'); setGeminiKey(''); }}>
                     Save key
                   </Button>
@@ -316,31 +348,29 @@ export function SettingsModule() {
                     const f = e.target.files?.[0];
                     if (!f) return;
                     try {
-                      const backup = JSON.parse(await f.text());
-                      await api.post('/api/backup', { action: 'restore', confirm: 'RESTORE', backup });
-                      toast.success('Backup restored.');
-                      void loadCtx();
-                      void refreshSettings();
+                      const backup = JSON.parse(await f.text()) as { format?: string; exportedAt?: string; tables?: Record<string, unknown[]> };
+                      if (!backup?.tables || typeof backup.tables !== 'object') {
+                        throw new Error('Invalid backup file — expected an export generated by this app.');
+                      }
+                      const entries = Object.values(backup.tables).filter(Array.isArray);
+                      const rowCount = entries.reduce((sum, rows) => sum + rows.length, 0);
+                      setRestoreConfirm('');
+                      setRestoreCandidate({
+                        filename: f.name,
+                        exportedAt: typeof backup.exportedAt === 'string' ? backup.exportedAt : 'Unknown',
+                        tableCount: Object.keys(backup.tables).length,
+                        rowCount,
+                        backup: backup as unknown as Record<string, unknown>,
+                      });
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : 'Restore failed.');
+                      toast.error(err instanceof Error ? err.message : 'Could not read backup file.');
+                    } finally {
+                      e.target.value = '';
                     }
                   }}
                 />
                 <span className="inline-flex h-8 items-center rounded-md border px-3 text-xs transition hover:bg-accent cursor-pointer">Restore from file…</span>
               </label>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  downloadCsv(
-                    'SFG-full-export',
-                    ['Table', 'Rows'],
-                    Object.entries((ctx ?? {}) as Record<string, unknown>).length ? [['(use JSON backup for full data)', '']] : []
-                  )
-                }
-              >
-                CSV exports live in each module
-              </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
               Every module also exports CSV (transactions, statements…). Statement pages export XLSX. Invoices export PDF.
@@ -422,6 +452,57 @@ export function SettingsModule() {
           </TabsContent>
         </Tabs>
       </SectionCard>
+
+      <Dialog open={!!restoreCandidate} onOpenChange={(o) => { if (!o && !restoring) { setRestoreCandidate(null); setRestoreConfirm(''); } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Confirm backup restore</DialogTitle>
+            <p className="text-xs text-muted-foreground">
+              Restoring replaces all current ledger, sales, inventory, loan, and setup data. This cannot be undone.
+            </p>
+          </DialogHeader>
+          {restoreCandidate ? (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-lg border bg-muted/30 p-3 space-y-1">
+                <p className="flex justify-between gap-2"><span className="text-muted-foreground">File</span><span className="font-medium truncate">{restoreCandidate.filename}</span></p>
+                <p className="flex justify-between gap-2"><span className="text-muted-foreground">Exported</span><span className="tabular">{restoreCandidate.exportedAt !== 'Unknown' ? fmtDateTime(restoreCandidate.exportedAt) : 'Unknown'}</span></p>
+                <p className="flex justify-between gap-2"><span className="text-muted-foreground">Contents</span><span className="tabular">{restoreCandidate.tableCount} tables · {restoreCandidate.rowCount} rows</span></p>
+              </div>
+              <div>
+                <FieldLabel>Type RESTORE to confirm</FieldLabel>
+                <Input value={restoreConfirm} onChange={(e) => setRestoreConfirm(e.target.value)} placeholder="RESTORE" autoComplete="off" />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" size="sm" disabled={restoring} onClick={() => { setRestoreCandidate(null); setRestoreConfirm(''); }}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={restoring || restoreConfirm.trim() !== 'RESTORE'}
+                  onClick={async () => {
+                    setRestoring(true);
+                    try {
+                      await api.post('/api/backup', { action: 'restore', confirm: 'RESTORE', backup: restoreCandidate.backup });
+                      toast.success('Backup restored.');
+                      setRestoreCandidate(null);
+                      setRestoreConfirm('');
+                      void loadCtx();
+                      void refreshSettings();
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : 'Restore failed.');
+                    } finally {
+                      setRestoring(false);
+                    }
+                  }}
+                >
+                  {restoring ? 'Restoring…' : 'Restore backup'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

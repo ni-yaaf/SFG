@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, useApi } from '@/lib/api-client';
-import { ConfirmButton, EmptyState, FieldLabel, InlineSpinner, Money, MoneyInput, SectionCard, DateInput } from '@/components/shared';
+import { EmptyState, FieldLabel, InlineSpinner, Money, MoneyInput, SectionCard, StatCard, DateInput } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -11,14 +11,12 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntryDialog, DepositForm, WithdrawalForm, TransferForm, BankChargeForm, BankInterestForm } from './daily-entry/entry-forms';
-import { useAppCtx } from '@/store/app-ctx';
 import { fmtMVR } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
 // SFG — bank accounts + reconciliation workspace.
 
 export function BankModule() {
-  const ctx = useAppCtx((s) => s.ctx);
   const { data, loading, refresh } = useApi<{
     rows: { id: string; name: string; type: string; currency: string; bankName: string; accountNo: string; bookBalanceCents: number; recent: { date: string; ref: string; memo: string; inflow: number; outflow: number; balance: number }[] }[];
   }>('/api/bank');
@@ -39,9 +37,9 @@ export function BankModule() {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <SectionCard title="Cash on hand"><p className="text-lg font-semibold tabular">{fmtMVR(totalCash)}</p></SectionCard>
-        <SectionCard title="Bank balances"><p className="text-lg font-semibold tabular">{fmtMVR(totalBank)}</p></SectionCard>
-        <SectionCard title="Accounts"><p className="text-lg font-semibold tabular">{data?.rows.length ?? 0}</p></SectionCard>
+        <StatCard label="Cash on hand" cents={totalCash} />
+        <StatCard label="Bank balances" cents={totalBank} tone="olive" />
+        <StatCard label="Accounts" valueText={String(data?.rows.length ?? 0)} hint="Cash boxes & bank ledgers" />
       </div>
 
       <SectionCard
@@ -197,7 +195,6 @@ export function BankModule() {
       </Dialog>
 
       {reconFor ? <ReconciliationWorkspace accountId={reconFor} onClose={() => { setReconFor(null); void refresh(); }} /> : null}
-      <span className="hidden">{ctx ? '' : ''}</span>
     </div>
   );
 }

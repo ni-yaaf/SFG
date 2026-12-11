@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, SectionCard } from '@/components/shared';
+import { ChartTooltip, EmptyState, InlineSpinner, Money, SectionCard, SegmentedControl } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { EntryDialog, ExpenseForm } from './daily-entry/entry-forms';
@@ -37,34 +37,35 @@ export function ExpensesModule() {
           </EntryDialog>
         }
       >
-        <div className="mb-3 flex flex-wrap gap-2">
-          {['this-month', 'this-quarter', 'this-year', 'last-year'].map((p) => (
-            <button
-              key={p}
-              onClick={() => setPreset(p)}
-              className={`rounded-full border px-3 py-1 text-xs transition ${preset === p ? 'border-[color:var(--gold)] bg-[color:var(--gold-soft)]/60 font-medium' : 'hover:border-[color:var(--gold)]/50'}`}
-            >
-              {p.replace('-', ' ')}
-            </button>
-          ))}
-          <span className="ml-auto text-xs text-muted-foreground">
-            {data?.period.label ?? ''} · total <span className="tabular font-medium">{fmtMVR(total)}</span>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <SegmentedControl
+            value={preset}
+            onChange={setPreset}
+            options={[
+              { id: 'this-month', label: 'This month' },
+              { id: 'this-quarter', label: 'This quarter' },
+              { id: 'this-year', label: 'This year' },
+              { id: 'last-year', label: 'Last year' },
+            ]}
+          />
+          <span className="text-xs text-muted-foreground">
+            {data?.period.label ?? ''} · Total <span className="font-semibold text-foreground tabular">{fmtMVR(total)}</span>
           </span>
         </div>
 
-        <div className="mb-4 h-56">
+        <div className="mb-5 h-56">
           {chart.length === 0 ? (
             <EmptyState title="No expenses in this period" />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chart} layout="vertical" margin={{ left: 24 }}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                <XAxis type="number" fontSize={11} tickFormatter={(v) => `${(v / 100000).toFixed(0)}k`} />
-                <YAxis type="category" dataKey="name" fontSize={11} width={140} />
-                <RTooltip formatter={(v: number) => fmtMVR(v)} contentStyle={{ fontSize: 12 }} />
-                <Bar dataKey="amount" radius={[0, 4, 4, 0]}>
+              <BarChart data={chart} layout="vertical" margin={{ top: 4, right: 16, left: 12, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="var(--border)" strokeOpacity={0.7} />
+                <XAxis type="number" fontSize={11} tickFormatter={(v) => `${(v / 100000).toFixed(0)}k`} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                <YAxis type="category" dataKey="name" fontSize={11} width={140} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                <RTooltip content={<ChartTooltip />} />
+                <Bar dataKey="amount" name="Spending" radius={[0, 5, 5, 0]} maxBarSize={22}>
                   {chart.map((_, i) => (
-                    <Cell key={i} fill={i === 0 ? 'var(--gold)' : 'var(--primary)'} />
+                    <Cell key={i} fill={i === 0 ? 'var(--chart-1)' : 'var(--chart-3)'} />
                   ))}
                 </Bar>
               </BarChart>

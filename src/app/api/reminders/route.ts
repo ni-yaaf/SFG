@@ -205,8 +205,9 @@ export const GET = guard(async () => {
     calendar.push({ date: key, entries });
   }
 
+  const rank = { overdue: 0, soon: 1, info: 2 } as const;
   return ok({
-    items: items.sort((a, b) => (a.severity === 'overdue' ? -1 : 1) - (b.severity === 'overdue' ? -1 : 1)),
+    items: items.sort((a, b) => rank[a.severity] - rank[b.severity]),
     counts: { overdue: items.filter((i) => i.severity === 'overdue').length, soon: items.filter((i) => i.severity === 'soon').length, info: items.filter((i) => i.severity === 'info').length },
     calendar,
   });

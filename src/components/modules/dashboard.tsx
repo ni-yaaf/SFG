@@ -1,14 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import { useApi } from '@/lib/api-client';
 import { useNav } from '@/store/nav';
-import { EmptyState, InlineSpinner, Money, SectionCard, StatCard, StatusBadge } from '@/components/shared';
+import {
+  ChartTooltip, EmptyState, ModuleSkeleton, Money, SectionCard, SegmentedControl, StatCard, StatusBadge,
+} from '@/components/shared';
 import { fmtDate, monthName } from '@/lib/dates';
 import { fmtMVR } from '@/lib/money';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { ChevronRight, CircleDollarSign, FileSpreadsheet, Plus, Receipt, TrendingUp, Wallet } from 'lucide-react';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart,
   ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis,
@@ -44,10 +48,11 @@ const PRESETS = [
   { id: 'all', label: 'All time' },
 ];
 
-const GOLD = 'var(--gold)';
-const OLIVE = 'var(--olive)';
-const NAVY = 'var(--primary)';
-const RED = 'var(--destructive)';
+const GOLD = 'var(--chart-1)';
+const OLIVE = 'var(--chart-2)';
+const NAVY = 'var(--chart-3)';
+const SKY = 'var(--chart-4)';
+const RED = 'var(--chart-5)';
 
 const GROUP_LINKS: Record<string, string> = {
   ar: 'sales',
@@ -58,6 +63,14 @@ const GROUP_LINKS: Record<string, string> = {
   docs: 'documents',
   recurring: 'recurring',
   inventory: 'inventory',
+};
+
+const formatAxisMvr = (cents: number) => {
+  if (cents === 0) return '0';
+  const mvr = cents / 100;
+  if (Math.abs(mvr) >= 1000000) return `${(mvr / 1000000).toFixed(1)}M`;
+  if (Math.abs(mvr) >= 1000) return `${(mvr / 1000).toFixed(0)}k`;
+  return mvr.toFixed(0);
 };
 
 export function DashboardModule({ params }: { params?: Record<string, unknown> }) {
@@ -76,106 +89,215 @@ export function DashboardModule({ params }: { params?: Record<string, unknown> }
     }
   }, [params, data, reminders]);
 
-  if (loading && !data) return <InlineSpinner label="Computing live figures from the ledger…" />;
+  if (loading && !data) return <ModuleSkeleton kpis={4} />;
   if (error) return <EmptyState title="Could not load the dashboard" hint={error} />;
   if (!data) return null;
+
   const k = data.kpis;
   const months = data.charts.monthly.map((m) => ({ ...m, label: monthName(m.month) }));
   const cashMonths = data.charts.cashMonthly.map((m) => ({ ...m, label: monthName(m.month) }));
+  const divisionSlices = data.charts.revenueByDivision.filter((d) => d.value > 0);
   const empty = k.revenue === 0 && k.expenses === 0 && k.cash === 0 && k.inventoryValue === 0;
+  const grossPct = k.revenue > 0 ? (k.grossProfit / k.revenue) * 100 : null;
+  const netPct = k.revenue > 0 ? (k.netProfit / k.revenue) * 100 : null;
+  const equityRatio = k.totalAssets > 0 ? (k.equity / k.totalAssets) * 100 : null;
+  const totalLiquidity = (k.cash ?? 0) + (k.bankTotal ?? 0);
 
   return (
-    <div className="space-y-4">
-      {/* period filter */}
-      <div className="flex flex-wrap items-center gap-2">
-        {PRESETS.map((p) => (
-          <button
-            key={p.id}
-            onClick={() => setActivePreset(p.id)}
-            className={cn(
-              'rounded-full border px-3 py-1 text-xs transition',
-              activePreset === p.id ? 'border-[color:var(--gold)] bg-[color:var(--gold-soft)]/60 font-medium' : 'hover:border-[color:var(--gold)]/50'
-            )}
-          >
-            {p.label}
-          </button>
-        ))}
-        <span className="ml-auto text-xs text-muted-foreground">
-          {data.period.label} · {fmtDate(data.period.from)} → {fmtDate(data.period.to)}
-        </span>
+    <div className="space-y-6">
+      {/* Corporate Executive Masthead */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card px-5 py-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35)] lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <p className="text-sm font-semibold tracking-tight">Consolidated Financial Position</p>
+          <p className="mt-0.5 text-xs text-muted-foreground tabular">
+            {data.period.label} · {fmtDate(data.period.from)} — {fmtDate(data.period.to)} · Reporting currency: MVR
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <SegmentedControl value={activePreset} onChange={setActivePreset} options={PRESETS} />
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" className="gap-1.5 whitespace-nowrap" onClick={() => go('statements')}>
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Statements
+            </Button>
+            <Button size="sm" className="gap-1.5 whitespace-nowrap" onClick={() => go('daily-entry')}>
+              <Plus className="h-3.5 w-3.5" /> Record entry
+            </Button>
+          </div>
+        </div>
       </div>
 
       {empty ? (
         <EmptyState
           title="No financial records yet"
           hint="Record your first entry in Daily Entry, or load the demo dataset from Settings to explore the system with sample data."
+          action={
+            <Button size="sm" variant="outline" onClick={() => go('daily-entry')}>
+              Open Daily Entry
+            </Button>
+          }
         />
       ) : null}
 
-      {/* KPI grid */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <StatCard label="Revenue" cents={k.revenue} tone="gold" />
-        <StatCard label="Expenses (incl. COGS)" cents={k.expenses} />
-        <StatCard label="Gross profit" cents={k.grossProfit} tone="olive" />
-        <StatCard label="Net profit" cents={k.netProfit} tone={k.netProfit >= 0 ? 'olive' : 'danger'} />
-        <StatCard label="Cash on hand" cents={k.cash} hint={`Bank balances MVR ${(k.bankTotal / 100).toFixed(2)}`} />
-        <StatCard label="Accounts receivable" cents={k.accountsReceivable} onClick={() => go('parties')} />
-        <StatCard label="Accounts payable" cents={k.accountsPayable} onClick={() => go('parties')} />
-        <StatCard label="Loans payable" cents={k.loansPayable} hint={`Loans receivable MVR ${(k.loansReceivable / 100).toFixed(2)}`} onClick={() => go('loans')} />
-        <StatCard label="Inventory value" cents={k.inventoryValue} hint={`With agents (consignment) MVR ${(k.consignmentValue / 100).toFixed(2)}`} onClick={() => go('inventory')} />
+      {/* Primary Executive Pulse */}
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        <StatCard
+          featured
+          label="Revenue"
+          icon={<TrendingUp className="h-3.5 w-3.5" />}
+          cents={k.revenue}
+          tone="gold"
+          progress={{ ratio: grossPct !== null ? grossPct / 100 : 0, tone: 'gold' }}
+          hint={grossPct !== null ? `Gross margin ${grossPct.toFixed(1)}%` : data.period.label}
+          onClick={() => go('sales')}
+        />
+        <StatCard
+          featured
+          label="Net profit"
+          icon={<CircleDollarSign className="h-3.5 w-3.5" />}
+          cents={k.netProfit}
+          tone={k.netProfit >= 0 ? 'olive' : 'danger'}
+          progress={{ ratio: netPct !== null ? Math.abs(netPct) / 100 : 0, tone: k.netProfit >= 0 ? 'olive' : 'danger' }}
+          hint={netPct !== null ? `Net margin ${netPct.toFixed(1)}%` : 'Revenue less COGS and expenses'}
+          onClick={() => go('statements')}
+        />
+        <StatCard
+          featured
+          label="Cash & bank liquidity"
+          icon={<Wallet className="h-3.5 w-3.5" />}
+          cents={totalLiquidity}
+          progress={{ ratio: totalLiquidity > 0 ? k.bankTotal / totalLiquidity : 0, tone: 'navy' }}
+          hint={`Cash ${fmtMVR(k.cash)} · Bank ${fmtMVR(k.bankTotal)}`}
+          onClick={() => go('bank')}
+        />
+        <StatCard
+          featured
+          label="Expenses & COGS"
+          icon={<Receipt className="h-3.5 w-3.5" />}
+          cents={k.expenses}
+          progress={{ ratio: k.revenue > 0 ? Math.min(1, k.expenses / k.revenue) : 0, tone: 'danger' }}
+          hint={`Gross profit ${fmtMVR(k.grossProfit)}`}
+          onClick={() => go('expenses')}
+        />
+      </motion.div>
+
+      {/* Precision Financial Ratio Strip (derived live from ledger KPIs) */}
+      {!empty ? (
+        <div className="grid gap-3 rounded-xl border border-border/80 bg-card p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:grid-cols-3 dark:shadow-[0_1px_3px_rgba(0,0,0,0.35)]">
+          {[
+            {
+              label: 'Gross margin',
+              value: grossPct,
+              detail: `${fmtMVR(k.grossProfit)} on ${fmtMVR(k.revenue)} sales`,
+              barColor: 'bg-[color:var(--gold)]',
+            },
+            {
+              label: 'Net profit margin',
+              value: netPct,
+              detail: `${fmtMVR(k.netProfit)} net after all expenses`,
+              barColor: (netPct ?? 0) >= 0 ? 'bg-[color:var(--olive)]' : 'bg-destructive',
+            },
+            {
+              label: 'Equity capitalization',
+              value: equityRatio,
+              detail: `${fmtMVR(k.equity)} equity / ${fmtMVR(k.totalAssets)} assets`,
+              barColor: 'bg-primary',
+            },
+          ].map((ratio) => (
+            <div key={ratio.label} className="space-y-1.5 sm:px-2 sm:first:pl-0 sm:last:pr-0">
+              <div className="flex items-baseline justify-between gap-2 text-xs">
+                <span className="font-medium text-muted-foreground">{ratio.label}</span>
+                <span className="font-semibold tabular">{ratio.value !== null ? `${ratio.value.toFixed(1)}%` : '—'}</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: ratio.value !== null ? Math.max(0, Math.min(1, Math.abs(ratio.value) / 100)) : 0 }}
+                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                  style={{ originX: 0 }}
+                  className={cn('h-full w-full rounded-full', ratio.barColor)}
+                />
+              </div>
+              <p className="truncate text-[11px] text-muted-foreground tabular">{ratio.detail}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {/* Working Capital & Balance Sheet Strip */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+        <StatCard label="Receivables" cents={k.accountsReceivable} onClick={() => go('parties')} />
+        <StatCard label="Payables" cents={k.accountsPayable} onClick={() => go('parties')} />
+        <StatCard
+          label="Loans payable"
+          cents={k.loansPayable}
+          hint={`Owed to SFG ${fmtMVR(k.loansReceivable)}`}
+          onClick={() => go('loans')}
+        />
+        <StatCard
+          label="Inventory value"
+          cents={k.inventoryValue}
+          hint={`With agents ${fmtMVR(k.consignmentValue)}`}
+          onClick={() => go('inventory')}
+        />
         <StatCard label="Total assets" cents={k.totalAssets} onClick={() => go('statements')} />
         <StatCard label="Total liabilities" cents={k.totalLiabilities} onClick={() => go('statements')} />
         <StatCard label="Total equity" cents={k.equity} tone="navy" onClick={() => go('statements')} />
       </div>
 
-      {/* charts */}
+      {/* Charts */}
       <div className="grid gap-4 xl:grid-cols-2">
         <SectionCard title="Monthly revenue & expenses" description="Posted revenue against expenses including cost of fish sold.">
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={months}>
+              <AreaChart data={months} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                 <defs>
-                  <linearGradient id="rev" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={GOLD} stopOpacity={0.5} />
-                    <stop offset="95%" stopColor={GOLD} stopOpacity={0.05} />
+                  <linearGradient id="sfgRevGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor={GOLD} stopOpacity={0.38} />
+                    <stop offset="95%" stopColor={GOLD} stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                <XAxis dataKey="label" fontSize={11} tickLine={false} />
-                <YAxis fontSize={11} tickFormatter={(v) => `${(v / 100000).toFixed(0)}k`} tickLine={false} />
-                <RTooltip formatter={(v: number) => fmtMVR(v)} contentStyle={{ fontSize: 12 }} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Area type="monotone" dataKey="revenue" name="Revenue" stroke={GOLD} fill="url(#rev)" strokeWidth={2} />
-                <Line type="monotone" dataKey="expenses" name="Expenses" stroke={RED} strokeWidth={2} dot={false} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" strokeOpacity={0.7} />
+                <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                <YAxis fontSize={11} tickFormatter={formatAxisMvr} tickLine={false} axisLine={false} width={44} stroke="var(--muted-foreground)" />
+                <RTooltip content={<ChartTooltip />} />
+                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
+                <Area type="monotone" dataKey="revenue" name="Revenue" stroke={GOLD} fill="url(#sfgRevGrad)" strokeWidth={2.2} animationDuration={450} />
+                <Line type="monotone" dataKey="expenses" name="Expenses" stroke={RED} strokeWidth={2} dot={false} animationDuration={450} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </SectionCard>
 
-        <SectionCard title="Profit trend" description="Gross and net profit by month.">
+        <SectionCard title="Profit trend" description="Net profit progression by month.">
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={months}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                <XAxis dataKey="label" fontSize={11} tickLine={false} />
-                <YAxis fontSize={11} tickFormatter={(v) => `${(v / 100000).toFixed(0)}k`} tickLine={false} />
-                <RTooltip formatter={(v: number) => fmtMVR(v)} contentStyle={{ fontSize: 12 }} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="profit" name="Net profit" stroke={OLIVE} strokeWidth={2} />
+              <LineChart data={months} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" strokeOpacity={0.7} />
+                <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                <YAxis fontSize={11} tickFormatter={formatAxisMvr} tickLine={false} axisLine={false} width={44} stroke="var(--muted-foreground)" />
+                <RTooltip content={<ChartTooltip />} />
+                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
+                <Line type="monotone" dataKey="profit" name="Net profit" stroke={OLIVE} strokeWidth={2.25} dot={{ r: 2.5 }} activeDot={{ r: 4 }} animationDuration={450} />
               </LineChart>
             </ResponsiveContainer>
           </div>
         </SectionCard>
 
-        <SectionCard title="Cash flow" description="Net cash movement by month (all cash & bank accounts).">
+        <SectionCard title="Cash flow" description="Net cash movement across all cash and bank accounts.">
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={cashMonths}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                <XAxis dataKey="label" fontSize={11} tickLine={false} />
-                <YAxis fontSize={11} tickFormatter={(v) => `${(v / 100000).toFixed(0)}k`} tickLine={false} />
-                <RTooltip formatter={(v: number) => fmtMVR(v)} contentStyle={{ fontSize: 12 }} />
-                <Bar dataKey="net" name="Net cash" radius={[4, 4, 0, 0]}>
+              <BarChart data={cashMonths} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" strokeOpacity={0.7} />
+                <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                <YAxis fontSize={11} tickFormatter={formatAxisMvr} tickLine={false} axisLine={false} width={44} stroke="var(--muted-foreground)" />
+                <RTooltip content={<ChartTooltip />} />
+                <Bar dataKey="net" name="Net cash" radius={[5, 5, 0, 0]} maxBarSize={38} animationDuration={450}>
                   {cashMonths.map((m, i) => (
                     <Cell key={i} fill={m.net >= 0 ? OLIVE : RED} />
                   ))}
@@ -185,150 +307,232 @@ export function DashboardModule({ params }: { params?: Record<string, unknown> }
           </div>
         </SectionCard>
 
-        <SectionCard title="Revenue by division" description="Consolidated contribution per division (shared expenses allocated).">
+        <SectionCard title="Revenue by division" description="Consolidated contribution per business division.">
           <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={data.charts.revenueByDivision.filter((d) => d.value > 0)}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={55}
-                  outerRadius={90}
-                  paddingAngle={2}
-                >
-                  {data.charts.revenueByDivision.map((_, i) => (
-                    <Cell key={i} fill={[GOLD, OLIVE, NAVY, 'var(--chart-4)', 'var(--chart-5)'][i % 5]} />
-                  ))}
-                </Pie>
-                <RTooltip formatter={(v: number) => fmtMVR(v)} contentStyle={{ fontSize: 12 }} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-              </PieChart>
-            </ResponsiveContainer>
+            {divisionSlices.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No division revenue in this period.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={divisionSlices}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={58}
+                    outerRadius={88}
+                    paddingAngle={3}
+                    stroke="var(--card)"
+                    strokeWidth={2}
+                    animationDuration={450}
+                  >
+                    {divisionSlices.map((_, i) => (
+                      <Cell key={i} fill={[GOLD, OLIVE, NAVY, SKY, RED][i % 5]} />
+                    ))}
+                  </Pie>
+                  <RTooltip content={<ChartTooltip />} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </SectionCard>
 
-        <SectionCard title="Expense breakdown" description="Largest cost categories in the period.">
+        <SectionCard title="Expense breakdown" description="Largest cost categories in the selected period.">
           <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.charts.expenseBreakdown} layout="vertical" margin={{ left: 24 }}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                <XAxis type="number" fontSize={11} tickFormatter={(v) => `${(v / 100000).toFixed(0)}k`} />
-                <YAxis type="category" dataKey="name" fontSize={11} width={140} />
-                <RTooltip formatter={(v: number) => fmtMVR(v)} contentStyle={{ fontSize: 12 }} />
-                <Bar dataKey="value" name="Amount" fill={NAVY} radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {data.charts.expenseBreakdown.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No expenses posted in this period.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.charts.expenseBreakdown} layout="vertical" margin={{ top: 4, right: 16, left: 12, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="var(--border)" strokeOpacity={0.7} />
+                  <XAxis type="number" fontSize={11} tickFormatter={formatAxisMvr} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                  <YAxis type="category" dataKey="name" fontSize={11} width={132} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                  <RTooltip content={<ChartTooltip />} />
+                  <Bar dataKey="value" name="Amount" fill={NAVY} radius={[0, 5, 5, 0]} maxBarSize={22} animationDuration={450} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </SectionCard>
 
-        <SectionCard title="Sales performance by species" description="Revenue per species (kg on the label).">
+        <SectionCard title="Sales performance by species" description="Revenue generated by each fish species.">
           <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.charts.salesPerformance.bySpecies}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                <XAxis dataKey="name" fontSize={11} tickLine={false} />
-                <YAxis fontSize={11} tickFormatter={(v) => `${(v / 100000).toFixed(0)}k`} tickLine={false} />
-                <RTooltip
-                  formatter={(v: number, n) => (n === 'revenue' ? fmtMVR(v) : `${(v / 1000).toFixed(0)} kg`)}
-                  contentStyle={{ fontSize: 12 }}
-                />
-                <Bar dataKey="revenue" name="revenue" fill={GOLD} radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {data.charts.salesPerformance.bySpecies.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No species sales in this period.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.charts.salesPerformance.bySpecies} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" strokeOpacity={0.7} />
+                  <XAxis dataKey="name" fontSize={11} tickLine={false} axisLine={false} stroke="var(--muted-foreground)" />
+                  <YAxis fontSize={11} tickFormatter={formatAxisMvr} tickLine={false} axisLine={false} width={44} stroke="var(--muted-foreground)" />
+                  <RTooltip
+                    content={
+                      <ChartTooltip
+                        valueFormatter={(v, name) => (name === 'Revenue' ? fmtMVR(v) : `${(v / 1000).toFixed(0)} kg`)}
+                      />
+                    }
+                  />
+                  <Bar dataKey="revenue" name="Revenue" fill={GOLD} radius={[5, 5, 0, 0]} maxBarSize={42} animationDuration={450} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </SectionCard>
       </div>
 
-      {/* outstanding + upcoming */}
+      {/* Operational Lists */}
       <div className="grid gap-4 xl:grid-cols-3">
-        <SectionCard title="Outstanding agent settlements" description="Money owed to SFG by Malé agents.">
+        <SectionCard
+          title="Outstanding agent settlements"
+          description="Consignment balances owed by Malé agents."
+          contentClassName="p-0"
+        >
           {data.lists.outstandingSettlements.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No outstanding settlements.</p>
+            <p className="p-5 text-xs text-muted-foreground">No outstanding settlements.</p>
           ) : (
-            <ul className="max-h-64 space-y-2 overflow-y-auto sfg-scroll text-xs">
+            <ul className="max-h-72 divide-y divide-border/60 overflow-y-auto sfg-scroll text-xs">
               {data.lists.outstandingSettlements.map((s) => (
-                <li key={s.shipNo} className="flex items-center justify-between gap-2 rounded-lg border p-2">
-                  <div>
-                    <p className="font-medium">{s.agent}</p>
-                    <p className="text-muted-foreground">{s.shipNo}{s.dueDate ? ` · due ${fmtDate(s.dueDate)}` : ''}</p>
-                  </div>
-                  <div className="text-right">
-                    <Money cents={s.outstanding} />
-                    {s.overdue ? <Badge variant="destructive" className="ml-1 text-[10px]">OVERDUE</Badge> : null}
-                  </div>
+                <li key={s.shipNo}>
+                  <button
+                    className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-muted/50"
+                    onClick={() => go('shipments')}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{s.agent}</p>
+                      <p className="mt-0.5 text-muted-foreground tabular">
+                        {s.shipNo}
+                        {s.dueDate ? ` · due ${fmtDate(s.dueDate)}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-right">
+                      <div>
+                        <Money cents={s.outstanding} className="font-medium" />
+                        {s.overdue ? <p className="text-[10px] font-medium text-destructive">Overdue</p> : null}
+                      </div>
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
+                    </div>
+                  </button>
                 </li>
               ))}
             </ul>
           )}
         </SectionCard>
-        <SectionCard title="Upcoming loan installments" description="Next 60 days, principal + interest.">
+
+        <SectionCard
+          title="Upcoming loan installments"
+          description="Principal and interest due within 60 days."
+          contentClassName="p-0"
+        >
           {data.lists.upcomingLoanRepayments.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No installments due in the next 60 days.</p>
+            <p className="p-5 text-xs text-muted-foreground">No installments due in the next 60 days.</p>
           ) : (
-            <ul className="max-h-64 space-y-2 overflow-y-auto sfg-scroll text-xs">
+            <ul className="max-h-72 divide-y divide-border/60 overflow-y-auto sfg-scroll text-xs">
               {data.lists.upcomingLoanRepayments.map((r, i) => (
-                <li key={i} className="flex items-center justify-between gap-2 rounded-lg border p-2">
-                  <div>
-                    <p className="font-medium">{r.counterparty}</p>
-                    <p className="text-muted-foreground">{r.loanNo} · due {fmtDate(r.dueDate)}</p>
-                  </div>
-                  <div className="text-right">
-                    <Money cents={r.principal + r.interest} />
-                    {r.overdue ? <Badge variant="destructive" className="ml-1 text-[10px]">OVERDUE</Badge> : null}
-                  </div>
+                <li key={i}>
+                  <button
+                    className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-muted/50"
+                    onClick={() => go('loans')}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{r.counterparty}</p>
+                      <p className="mt-0.5 text-muted-foreground tabular">
+                        {r.loanNo} · due {fmtDate(r.dueDate)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-right">
+                      <div>
+                        <Money cents={r.principal + r.interest} className="font-medium" />
+                        {r.overdue ? <p className="text-[10px] font-medium text-destructive">Overdue</p> : null}
+                      </div>
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" />
+                    </div>
+                  </button>
                 </li>
               ))}
             </ul>
           )}
         </SectionCard>
-        <SectionCard title="Recent transactions" description="Latest activity, drafts included.">
-          <ul className="max-h-64 space-y-2 overflow-y-auto sfg-scroll text-xs">
-            {data.lists.recentTransactions.map((t) => (
-              <li key={t.id} className="flex items-center justify-between gap-2 rounded-lg border p-2">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{t.description}</p>
-                  <p className="text-muted-foreground">{t.ref} · {fmtDate(t.date)}</p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <StatusBadge status={t.status} />
-                  <Money cents={t.amountCents} />
-                </div>
-              </li>
-            ))}
-          </ul>
+
+        <SectionCard
+          title="Recent transactions"
+          description="Latest posted and draft ledger entries."
+          contentClassName="p-0"
+        >
+          {data.lists.recentTransactions.length === 0 ? (
+            <p className="p-5 text-xs text-muted-foreground">No transactions recorded yet.</p>
+          ) : (
+            <ul className="max-h-72 divide-y divide-border/60 overflow-y-auto sfg-scroll text-xs">
+              {data.lists.recentTransactions.map((t) => (
+                <li key={t.id}>
+                  <button
+                    className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-muted/50"
+                    onClick={() => go('transactions', { openId: t.id })}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{t.description}</p>
+                      <p className="mt-0.5 text-muted-foreground tabular">
+                        {t.ref} · {fmtDate(t.date)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <StatusBadge status={t.status} />
+                      <Money cents={t.amountCents} className="font-medium" />
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </SectionCard>
       </div>
 
-      {/* control centre */}
+      {/* Financial Control Centre */}
       <div id="control-centre">
         <SectionCard
           title="Financial Control Centre"
-          description="Everything that needs attention, computed live. Click a group to jump to the relevant module."
+          description="Live operational exceptions and upcoming obligations across the ledger."
         >
           <Tabs defaultValue="warnings">
             <TabsList>
-              <TabsTrigger value="warnings">Warnings</TabsTrigger>
+              <TabsTrigger value="warnings">Exceptions &amp; controls</TabsTrigger>
               <TabsTrigger value="calendar">Obligations calendar</TabsTrigger>
             </TabsList>
-            <TabsContent value="warnings" className="pt-3">
-              <div className="grid gap-3 md:grid-cols-2">
+            <TabsContent value="warnings" className="pt-4">
+              <div className="grid gap-4 md:grid-cols-2">
                 {data.controlCentre.map((c) => (
-                  <div key={c.key} className="rounded-lg border p-3">
-                    <button className="mb-2 flex w-full items-center justify-between text-left" onClick={() => go(GROUP_LINKS[c.key] ?? 'dashboard')}>
-                      <span className="text-sm font-medium">{c.label}</span>
-                      <Badge variant={c.count > 0 ? 'destructive' : 'outline'} className="tabular">
+                  <div key={c.key} className="overflow-hidden rounded-xl border border-border/80 bg-muted/15">
+                    <button
+                      className="flex w-full items-center justify-between border-b border-border/60 px-4 py-3 text-left transition hover:bg-muted/40"
+                      onClick={() => go(GROUP_LINKS[c.key] ?? 'dashboard')}
+                    >
+                      <span className="text-sm font-semibold tracking-tight">{c.label}</span>
+                      <span
+                        className={cn(
+                          'rounded-md border px-2 py-0.5 text-xs font-semibold tabular',
+                          c.count > 0
+                            ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                            : 'border-border/70 bg-background text-muted-foreground'
+                        )}
+                      >
                         {c.count}
-                      </Badge>
+                      </span>
                     </button>
                     {c.count === 0 ? (
-                      <p className="text-xs text-muted-foreground">Nothing pending.</p>
+                      <p className="px-4 py-3 text-xs text-muted-foreground">Nothing pending.</p>
                     ) : (
-                      <ul className="max-h-40 space-y-1.5 overflow-y-auto sfg-scroll text-xs">
+                      <ul className="max-h-48 divide-y divide-border/50 overflow-y-auto sfg-scroll text-xs">
                         {c.items.slice(0, 8).map((i, idx) => (
-                          <li key={idx} className="rounded border p-2">
-                            <p className="font-medium">{i.label}</p>
-                            <p className="text-muted-foreground">{i.detail}</p>
+                          <li key={idx}>
+                            <button
+                              className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition hover:bg-muted/50"
+                              onClick={() => go(i.link || GROUP_LINKS[c.key] || 'dashboard')}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium">{i.label}</p>
+                                <p className="truncate text-muted-foreground">{i.detail}</p>
+                              </div>
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
+                            </button>
                           </li>
                         ))}
                       </ul>
@@ -337,24 +541,32 @@ export function DashboardModule({ params }: { params?: Record<string, unknown> }
                 ))}
               </div>
             </TabsContent>
-            <TabsContent value="calendar" className="pt-3">
-              <div id="calendar" className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+            <TabsContent value="calendar" className="pt-4">
+              <div id="calendar" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {(reminders?.calendar ?? []).map((day) => (
-                  <div key={day.date} className={cn('rounded-lg border p-2', day.entries.length ? 'border-[color:var(--gold)]/40 bg-[color:var(--gold-soft)]/30' : '')}>
-                    <p className="mb-1 text-xs font-semibold tabular">{fmtDate(day.date)}</p>
+                  <div
+                    key={day.date}
+                    className={cn(
+                      'rounded-lg border p-3',
+                      day.entries.length ? 'border-[color:var(--gold)]/40 bg-[color:var(--gold-soft)]/25' : 'border-border/70 bg-muted/15'
+                    )}
+                  >
+                    <p className="mb-1.5 text-xs font-semibold tabular">{fmtDate(day.date)}</p>
                     {day.entries.length === 0 ? (
                       <p className="text-[11px] text-muted-foreground">—</p>
                     ) : (
                       <ul className="space-y-1">
                         {day.entries.map((e, i) => (
-                          <li key={i} className="text-[11px] leading-tight">
+                          <li key={i} className="flex items-start justify-between gap-2 text-[11px] leading-snug">
+                            <span>{e.label}</span>
                             <span
                               className={cn(
-                                'mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle',
-                                e.kind === 'loan' ? 'bg-destructive' : e.kind === 'ar' ? 'bg-[color:var(--gold)]' : 'bg-[color:var(--olive)]'
+                                'shrink-0 font-medium uppercase',
+                                e.kind === 'loan' ? 'text-destructive' : e.kind === 'ar' ? 'text-[color:var(--gold)]' : 'text-[color:var(--olive)]'
                               )}
-                            />
-                            {e.label}
+                            >
+                              {e.kind}
+                            </span>
                           </li>
                         ))}
                       </ul>

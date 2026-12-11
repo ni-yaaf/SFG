@@ -728,6 +728,8 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           await servicePost(ctx, 'CAPITAL_CONTRIBUTION', {
             date: new Date('2026-07-01'), bankAccountId: testBank.id, amountCents: BIG, description: 'Test large capital injection',
           });
+          const isBefore = await getIncomeStatement({ from: new Date('2026-01-01'), to: new Date('2026-12-31') }, {}, tx);
+          const refitBefore = isBefore.expenses.find((e) => e.code === '5070')?.amount ?? 0;
           const exp = await servicePost(ctx, 'EXPENSE', {
             date: new Date('2026-07-02'), amountCents: 25_000_000_00, expenseAccountId: '5070',
             bankAccountId: testBank.id, description: 'Test large vessel refit',
@@ -751,8 +753,8 @@ export async function runSelfTest(): Promise<{ results: TestResult[]; passed: nu
           const bs = await getBalanceSheet(new Date(), tx);
           assert(bs.check === 0, 'balance sheet equation failed with 64-bit amounts');
           const is = await getIncomeStatement({ from: new Date('2026-01-01'), to: new Date('2026-12-31') }, {}, tx);
-          const refit = is.expenses.find((e) => e.code === '5070')?.amount ?? 0;
-          assert(refit === 25_000_000_00, 'the MVR 25M refit must appear in the P&L exactly');
+          const refitAfter = is.expenses.find((e) => e.code === '5070')?.amount ?? 0;
+          assert(refitAfter - refitBefore === 25_000_000_00, 'the MVR 25M refit must appear in the P&L exactly');
           return `MVR 30,000,000.00 contribution and MVR 25,000,000.00 refit posted and stored exactly (64-bit); TB and A = L + E hold; P&L shows the refit.`;
         });
 

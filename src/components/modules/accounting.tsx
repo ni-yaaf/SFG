@@ -82,9 +82,9 @@ export function AccountingModule() {
           <TabsContent value="trial-balance" className="pt-3">
             {!tb ? <InlineSpinner /> : (
               <>
-                <p className={`mb-2 rounded-lg border p-2 text-xs ${tb.balanced ? 'border-[color:var(--olive)]/50 bg-[color:var(--olive-soft)]/40' : 'border-destructive/50 bg-destructive/5'}`}>
+                <p className={`mb-3 rounded-lg border px-3 py-2 text-xs ${tb.balanced ? 'border-[color:var(--olive)]/45 bg-[color:var(--olive-soft)]/35' : 'border-destructive/45 bg-destructive/10'}`}>
                   {tb.balanced
-                    ? `Balanced — total debits equal total credits (MVR ${(tb.totalDebit / 100).toFixed(2)}).`
+                    ? `Balanced — total debits equal total credits (${fmtMVR(tb.totalDebit)}).`
                     : 'OUT OF BALANCE — this must never happen. Run the self-test in Settings and contact support.'}
                 </p>
                 <div className="overflow-x-auto">

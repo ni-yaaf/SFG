@@ -11,11 +11,18 @@ export const GET = guard(async () => {
   const txs = txIds.length ? await db.transaction.findMany({ where: { id: { in: txIds } } }) : [];
   const txById = new Map(txs.map((t) => [t.id, t]));
   const accounts = await db.account.findMany();
-  const accById = new Map(accounts.map((a) => [a.id, a]));
+  const accByKey = new Map<string, (typeof accounts)[number]>();
+  for (const a of accounts) {
+    accByKey.set(a.id, a);
+    accByKey.set(a.code, a);
+  }
+  const banks = await db.bankAccount.findMany();
+  const bankById = new Map(banks.map((b) => [b.id, b]));
   return ok({
     rows: rules.map((r) => ({
       ...r,
-      accountName: r.category ? accById.get(r.category)?.name : r.loanId ? 'Loan installment' : '—',
+      accountName: r.category ? accByKey.get(r.category)?.name ?? r.category : r.loanId ? 'Loan installment' : '—',
+      bankName: bankById.get(r.bankAccountId)?.name ?? '—',
       nextOccurrence: advanceNext(r.nextRun, r.frequency, r.interval, r.dayOfMonth),
     })),
     runs: runs.map((r) => {
@@ -39,7 +46,7 @@ export const POST = guard(async (req: NextRequest, { session }) => {
     const id = String(body?.id ?? '');
     const rule = await db.recurringTx.findUnique({ where: { id } });
     if (!rule) throw new ApiError('Rule not found.', 404);
-    const res = await runDueRecurring(actor, false, new Date(), id);
+    const res = await runDueRecurring(actor, rule.isDemo, new Date(), id);
     return ok(res);
   }
 

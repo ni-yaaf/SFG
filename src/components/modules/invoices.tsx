@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, SectionCard, StatusBadge } from '@/components/shared';
+import { EmptyState, InlineSpinner, Money, SectionCard, StatCard, StatusBadge } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -134,9 +134,9 @@ export function InvoicesModule() {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <SectionCard title="Invoices issued"><p className="text-lg font-semibold tabular">{data?.totals.issued ?? 0}</p></SectionCard>
-        <SectionCard title="Unpaid"><p className="text-lg font-semibold tabular">{data?.totals.unpaid ?? 0}</p></SectionCard>
-        <SectionCard title="Open amount"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.openCents ?? 0)}</p></SectionCard>
+        <StatCard label="Invoices issued" valueText={String(data?.totals.issued ?? 0)} />
+        <StatCard label="Unpaid invoices" valueText={String(data?.totals.unpaid ?? 0)} tone={(data?.totals.unpaid ?? 0) > 0 ? 'gold' : 'default'} />
+        <StatCard label="Open amount" cents={data?.totals.openCents ?? 0} tone={(data?.totals.openCents ?? 0) > 0 ? 'gold' : 'olive'} />
       </div>
 
       <SectionCard

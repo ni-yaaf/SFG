@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { MotionConfig } from 'framer-motion';
 import { useAppCtx } from '@/store/app-ctx';
 import { AppShell } from './AppShell';
 import { LoginScreen, SetupWizard } from '../auth/screens';
@@ -21,15 +22,21 @@ export function AppRoot({
     if (mode === 'app') void loadCtx();
   }, [mode, loadCtx]);
 
-  if (mode === 'setup') return <SetupWizard />;
-  if (mode === 'login') return <LoginScreen />;
   return (
-    <AppShell
-      session={{
-        name: session?.name ?? 'SFG',
-        email: session?.email ?? null,
-        role: session?.role ?? null,
-      }}
-    />
+    <MotionConfig reducedMotion="user">
+      {mode === 'setup' ? (
+        <SetupWizard />
+      ) : mode === 'login' ? (
+        <LoginScreen />
+      ) : (
+        <AppShell
+          session={{
+            name: session?.name ?? 'SFG',
+            email: session?.email ?? null,
+            role: session?.role ?? null,
+          }}
+        />
+      )}
+    </MotionConfig>
   );
 }

@@ -86,3 +86,14 @@ export const POST = guard(async (req: NextRequest) => {
   const row = await db.budget.create({ data: { year, month, divisionId, accountId, targetCents } });
   return ok(row, 201);
 });
+
+export const DELETE = guard(async (req: NextRequest) => {
+  const u = new URL(req.url);
+  const id = u.searchParams.get('id');
+  if (!id) throw new ApiError('id is required.');
+  const existing = await db.budget.findUnique({ where: { id } });
+  if (!existing) throw new ApiError('Budget not found.', 404);
+  await db.budget.delete({ where: { id } });
+  return ok({ deleted: true });
+});
+

@@ -3,13 +3,11 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, SectionCard, StatusBadge } from '@/components/shared';
-import { fmtDate } from '@/lib/dates';
+import { EmptyState, InlineSpinner, Money, SectionCard, StatCard } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntryDialog, CustomerPaymentForm, SupplierPaymentForm } from './daily-entry/entry-forms';
-import { fmtMVR } from '@/lib/money';
 
 // SFG — customers & suppliers with live balances.
 
@@ -26,9 +24,9 @@ export function PartiesModule() {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <SectionCard title="Accounts receivable"><p className="text-lg font-semibold tabular">{fmtMVR(arTotal)}</p></SectionCard>
-        <SectionCard title="Accounts payable"><p className="text-lg font-semibold tabular">{fmtMVR(apTotal)}</p></SectionCard>
-        <SectionCard title="Parties"><p className="text-lg font-semibold tabular">{(custData?.rows.length ?? 0) + (supData?.rows.length ?? 0)}</p></SectionCard>
+        <StatCard label="Accounts receivable" cents={arTotal} tone={arTotal > 0 ? 'gold' : 'default'} />
+        <StatCard label="Accounts payable" cents={apTotal} />
+        <StatCard label="Active parties" valueText={String((custData?.rows.length ?? 0) + (supData?.rows.length ?? 0))} hint={`${custData?.rows.length ?? 0} customers · ${supData?.rows.length ?? 0} suppliers`} />
       </div>
 
       <SectionCard

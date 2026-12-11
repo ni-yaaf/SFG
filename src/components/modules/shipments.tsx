@@ -3,13 +3,13 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, useApi } from '@/lib/api-client';
-import { ConfirmButton, EmptyState, FieldLabel, InlineSpinner, DateInput, Money, MoneyInput, SectionCard, StatusBadge, Kg } from '@/components/shared';
+import { EmptyState, FieldLabel, InlineSpinner, DateInput, Money, MoneyInput, SectionCard, StatusBadge } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { EntryDialog, ShipmentForm } from './daily-entry/entry-forms';
-import { fmtMVR, fmtPerKg } from '@/lib/money';
+import { fmtMVR } from '@/lib/money';
 
 // SFG — shipments & agent settlements (consignment model).
 
@@ -53,10 +53,14 @@ export function ShipmentsModule() {
   const [pDate, setPDate] = useState(new Date().toISOString().slice(0, 10));
   const [pAmount, setPAmount] = useState('');
 
-  const commission = settleFor ? Math.round(((parseInt(actual || '0', 10) * 100 || 0) * settleFor.commissionBp) / 10000) : 0;
   const actualC = settleFor ? (Math.round(parseFloat(actual || '0') * 100) || 0) : 0;
+  const commission = settleFor ? Math.round((actualC * settleFor.commissionBp) / 10000) : 0;
   const net = actualC - commission - (Math.round(parseFloat(transport || '0') * 100) || 0) - (Math.round(parseFloat(other || '0') * 100) || 0);
   const receivedC = Math.min(Math.round(parseFloat(receivedNow || '0') * 100) || 0, Math.max(net, 0));
+  const fmtSettleCur = (cents: number) =>
+    sCur === 'USD'
+      ? `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : fmtMVR(cents);
 
   return (
     <div className="space-y-4">
@@ -168,15 +172,15 @@ export function ShipmentsModule() {
               <MoneyInput value={actual} onChange={setActual} placeholder={fmtMVR(settleFor?.expectedCents ?? 0)} />
             </div>
             <div>
-              <FieldLabel>Transport cost deducted</FieldLabel>
+              <FieldLabel>Transport cost deducted {sCur === 'USD' ? '(USD)' : ''}</FieldLabel>
               <MoneyInput value={transport} onChange={setTransport} />
             </div>
             <div>
-              <FieldLabel>Other deductions</FieldLabel>
+              <FieldLabel>Other deductions {sCur === 'USD' ? '(USD)' : ''}</FieldLabel>
               <MoneyInput value={other} onChange={setOther} />
             </div>
             <div>
-              <FieldLabel hint={`≤ net ${fmtMVR(Math.max(net, 0))}`}>Received now</FieldLabel>
+              <FieldLabel hint={`≤ net ${fmtSettleCur(Math.max(net, 0))}`}>Received now {sCur === 'USD' ? '(USD)' : ''}</FieldLabel>
               <MoneyInput value={receivedNow} onChange={setReceivedNow} />
             </div>
             <div>
@@ -185,10 +189,13 @@ export function ShipmentsModule() {
             </div>
           </div>
           <div className="rounded-lg border bg-muted/40 p-3 text-xs">
-            <p className="flex justify-between"><span className="text-muted-foreground">Commission</span><span className="tabular">{fmtMVR(commission)}</span></p>
-            <p className="flex justify-between"><span className="text-muted-foreground">Net settlement</span><span className="tabular font-medium">{fmtMVR(net)}</span></p>
-            <p className="flex justify-between"><span className="text-muted-foreground">Received now</span><span className="tabular">{fmtMVR(receivedC)}</span></p>
-            <p className="flex justify-between font-semibold"><span className="text-muted-foreground">Outstanding (agent AR)</span><span className="tabular">{fmtMVR(Math.max(net - receivedC, 0))}</span></p>
+            <p className="flex justify-between"><span className="text-muted-foreground">Commission</span><span className="tabular">{fmtSettleCur(commission)}</span></p>
+            <p className="flex justify-between"><span className="text-muted-foreground">Net settlement</span><span className="tabular font-medium">{fmtSettleCur(net)}</span></p>
+            <p className="flex justify-between"><span className="text-muted-foreground">Received now</span><span className="tabular">{fmtSettleCur(receivedC)}</span></p>
+            <p className="flex justify-between font-semibold"><span className="text-muted-foreground">Outstanding (agent AR)</span><span className="tabular">{fmtSettleCur(Math.max(net - receivedC, 0))}</span></p>
+            {sCur === 'USD' ? (
+              <p className="mt-1 text-[11px] text-muted-foreground">USD figures convert to MVR at the selected/saved exchange rate on posting.</p>
+            ) : null}
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={() => setSettleFor(null)}>Cancel</Button>

@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs';
 import { n } from '@/lib/bigmoney';
 
 // POST /api/export/xlsx — server-generated Excel workbooks for statements.
-// body: { kind: 'trial-balance'|'income'|'balance-sheet'|'cash-flow'|'equity'|'ar'|'ap'|'loans'|'inventory'|'gl'|'transactions', preset?, accountId?, from?, to? }
+// body: { kind: 'trial-balance'|'income'|'balance-sheet'|'cash-flow'|'equity'|'ar'|'ap'|'loans'|'inventory'|'assets'|'gl'|'transactions', preset?, accountId?, from?, to? }
 
 export const POST = guard(async (req: NextRequest) => {
   const body = await req.json().catch(() => null);
@@ -130,6 +130,16 @@ export const POST = guard(async (req: NextRequest) => {
       const inv = await getInventoryValuation();
       header('Inventory valuation (weighted average)', ['Species', 'Weight (kg)', 'Avg cost (MVR/kg)', 'Value (MVR)']);
       for (const i of inv) ws.addRow([i.name, i.weightG / 1000, money(i.avgCentsPerKg), money(i.valueCents)]);
+      break;
+    }
+    case 'assets': {
+      const assets = await db.asset.findMany({ orderBy: { purchaseDate: 'asc' } });
+      const depRuns = await db.depRun.findMany();
+      header('Fixed assets register', ['Asset', 'Category', 'Cost (MVR)', 'Accum. dep. (MVR)', 'Book value (MVR)', 'Status']);
+      for (const a of assets) {
+        const accum = depRuns.filter((r) => r.assetId === a.id).reduce((s, r) => s + n(r.amountCents), 0);
+        ws.addRow([a.name, a.category, money(n(a.costCents)), money(accum), money(n(a.costCents) - accum), a.status]);
+      }
       break;
     }
     case 'gl': {

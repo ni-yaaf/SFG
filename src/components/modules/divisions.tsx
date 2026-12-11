@@ -52,7 +52,6 @@ export function DivisionsModule() {
           </div>
         }
       >
-        {newDesc !== '' ? null : null}
         <div className="mb-2">
           <Textarea rows={1} value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="Description (optional) — saved with the next division you add" className="text-xs" />
         </div>

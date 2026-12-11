@@ -32,6 +32,7 @@ export interface ModuleProps {
 export const MODULE_VIEWS: Record<string, (props: ModuleProps) => React.ReactNode> = {
   dashboard: DashboardModule,
   'daily-entry': DailyEntryModule,
+  recurring: (props) => <DailyEntryModule {...props} initialTab="recurring" />,
   transactions: TransactionsModule,
   accounting: AccountingModule,
   sales: SalesModule,

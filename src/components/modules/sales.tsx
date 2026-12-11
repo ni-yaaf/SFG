@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, SectionCard, StatusBadge, Kg } from '@/components/shared';
+import { EmptyState, InlineSpinner, Money, SectionCard, SegmentedControl, StatCard, StatusBadge, Kg } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { EntryDialog, FishSaleForm, CustomerPaymentForm } from './daily-entry/entry-forms';
@@ -38,9 +38,9 @@ export function SalesModule() {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <SectionCard title="Sales value"><p className="text-lg font-semibold tabular">{fmtMVR(revenue)}</p></SectionCard>
-        <SectionCard title="Open credit"><p className="text-lg font-semibold tabular">{fmtMVR(openTotal)}</p></SectionCard>
-        <SectionCard title="Count"><p className="text-lg font-semibold tabular">{rows.length}</p></SectionCard>
+        <StatCard label="Sales value" cents={revenue} tone="gold" />
+        <StatCard label="Open credit" cents={openTotal} tone={openTotal > 0 ? 'navy' : 'default'} />
+        <StatCard label="Invoices / sales" valueText={String(rows.length)} />
       </div>
 
       <SectionCard
@@ -65,16 +65,16 @@ export function SalesModule() {
           </div>
         }
       >
-        <div className="mb-3 flex gap-2">
-          {['POSTED', 'DRAFT', 'ALL'].map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`rounded-full border px-3 py-1 text-xs transition ${tab === t ? 'border-[color:var(--gold)] bg-[color:var(--gold-soft)]/60 font-medium' : 'hover:border-[color:var(--gold)]/50'}`}
-            >
-              {t === 'ALL' ? 'All' : t === 'POSTED' ? 'Posted' : 'Drafts'}
-            </button>
-          ))}
+        <div className="mb-4">
+          <SegmentedControl
+            value={tab}
+            onChange={setTab}
+            options={[
+              { id: 'POSTED', label: 'Posted' },
+              { id: 'DRAFT', label: 'Drafts' },
+              { id: 'ALL', label: 'All' },
+            ]}
+          />
         </div>
         {loading && !data ? (
           <InlineSpinner />

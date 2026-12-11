@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useAppCtx } from '@/store/app-ctx';
 import { cn } from '@/lib/utils';
-import { Bot, Send, Trash2, User } from 'lucide-react';
+import { Bot, Loader2, Send, Trash2, User } from 'lucide-react';
 
 // SFG — optional AI financial analyst. Read-only: it sees a verified digest
 // computed from the posted ledger at request time; it can never modify data.
@@ -103,19 +103,19 @@ export function AiModule() {
           </div>
         }
       >
-        <div className="mb-2 rounded-lg border p-2 text-[11px] text-muted-foreground">
-          Provider: {providerName}
-          {provider === 'gemini' ? (data?.hasGeminiKey ? ' · key configured' : ' · no key yet — add it in Settings → AI') : ''} · {data?.note}
+        <div className="mb-3 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">Provider:</span> {providerName}
+          {provider === 'gemini' ? (data?.hasGeminiKey ? ' · key configured' : ' · no key yet — add it in Settings → AI analyst') : ''} · {data?.note}
         </div>
 
-        <div className="mb-3 flex max-h-96 flex-col gap-3 overflow-y-auto sfg-scroll rounded-lg border p-3">
+        <div className="mb-3 flex max-h-96 flex-col gap-3 overflow-y-auto sfg-scroll rounded-xl border border-border/80 bg-muted/15 p-4">
           {(data?.rows ?? []).length === 0 && !busy ? (
             <EmptyState title="Ask your first question" hint="Every answer is grounded in the ledger digest for this moment — figures quoted are actuals with their periods." />
           ) : null}
           {(data?.rows ?? []).map((m, i) => (
             <div key={i} className={cn('flex gap-2', m.role === 'user' ? 'justify-end' : 'justify-start')}>
-              <div className={cn('max-w-[85%] rounded-lg p-3 text-xs leading-relaxed', m.role === 'user' ? 'bg-primary text-primary-foreground' : 'border bg-muted/40')}>
-                <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">
+              <div className={cn('max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed', m.role === 'user' ? 'bg-primary text-primary-foreground' : 'border border-border/80 bg-card')}>
+                <p className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold opacity-75">
                   {m.role === 'user' ? <User className="h-3 w-3" /> : <Bot className="h-3 w-3" />} {m.role === 'user' ? 'You' : `Analyst (${m.provider})`}
                 </p>
                 <p className="whitespace-pre-wrap">{m.content}</p>
@@ -124,9 +124,10 @@ export function AiModule() {
           ))}
           {busy ? (
             <div className="flex justify-start">
-              <div className="rounded-lg border bg-muted/40 p-3 text-xs">
-                <span className="inline-flex items-center gap-1 text-muted-foreground">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[color:var(--gold)]" /> Computing the verified digest and asking the analyst…
+              <div className="rounded-xl border border-border/80 bg-card px-3.5 py-2.5 text-xs">
+                <span className="inline-flex items-center gap-2 text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[color:var(--gold)]" />
+                  Computing the verified digest and asking the analyst…
                 </span>
               </div>
             </div>
@@ -134,9 +135,13 @@ export function AiModule() {
           <div ref={endRef} />
         </div>
 
-        <div className="mb-2 flex flex-wrap gap-1.5">
+        <div className="mb-3 flex flex-wrap gap-1.5">
           {SUGGESTIONS.map((s) => (
-            <button key={s} onClick={() => setMessage(s)} className="rounded-full border px-2.5 py-1 text-[11px] transition hover:border-[color:var(--gold)]/60">
+            <button
+              key={s}
+              onClick={() => setMessage(s)}
+              className="rounded-md border border-border/80 bg-muted/25 px-2.5 py-1 text-xs text-muted-foreground transition hover:border-[color:var(--gold)]/60 hover:bg-muted/50 hover:text-foreground"
+            >
               {s}
             </button>
           ))}

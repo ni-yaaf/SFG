@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, useApi } from '@/lib/api-client';
-import { EmptyState, FieldLabel, InlineSpinner, Money, SectionCard, StatusBadge, DateInput, MoneyInput } from '@/components/shared';
+import { EmptyState, FieldLabel, InlineSpinner, Money, SectionCard, StatCard, StatusBadge, DateInput, MoneyInput } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -34,11 +34,11 @@ export function AssetsModule() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-4">
-        <SectionCard title="Assets"><p className="text-lg font-semibold tabular">{activeCount}</p></SectionCard>
-        <SectionCard title="Cost"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.cost ?? 0)}</p></SectionCard>
-        <SectionCard title="Accumulated depreciation"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.accumDep ?? 0)}</p></SectionCard>
-        <SectionCard title="Book value"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.bookValue ?? 0)}</p></SectionCard>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Active assets" valueText={String(activeCount)} hint={`${rows.length} total registered`} />
+        <StatCard label="Gross cost" cents={data?.totals.cost ?? 0} />
+        <StatCard label="Accumulated depreciation" cents={data?.totals.accumDep ?? 0} />
+        <StatCard label="Net book value" cents={data?.totals.bookValue ?? 0} tone="olive" />
       </div>
 
       <SectionCard

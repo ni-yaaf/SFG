@@ -3,9 +3,8 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, SectionCard, centsOf, MoneyInput, OptionsSelect } from '@/components/shared';
+import { ConfirmButton, EmptyState, InlineSpinner, Money, SectionCard, centsOf, MoneyInput, OptionsSelect } from '@/components/shared';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAppCtx, expenseAccounts, incomeAccounts } from '@/store/app-ctx';
 import { fmtMVR } from '@/lib/money';
 import { cn } from '@/lib/utils';
@@ -76,6 +75,7 @@ export function BudgetsModule() {
                   <th className="p-2 text-right font-medium">Actual</th>
                   <th className="p-2 text-right font-medium">Variance</th>
                   <th className="p-2 font-medium">Usage</th>
+                  <th className="p-2 text-right font-medium"></th>
                 </tr>
               </thead>
               <tbody>
@@ -95,6 +95,20 @@ export function BudgetsModule() {
                         </div>
                         <span className="tabular text-muted-foreground">{r.usagePct === null ? '—' : `${r.usagePct.toFixed(0)}%`}</span>
                       </div>
+                    </td>
+                    <td className="p-2 text-right">
+                      <ConfirmButton
+                        label="Delete"
+                        title={`Delete budget for ${r.accountName}?`}
+                        description={`This removes the ${year} target (${fmtMVR(r.targetCents)}). Actual ledger entries are unaffected.`}
+                        confirmLabel="Delete budget"
+                        variant="ghost"
+                        onConfirm={async () => {
+                          await api.del(`/api/budgets?id=${encodeURIComponent(r.id)}`);
+                          toast.success('Budget removed.');
+                          void refresh();
+                        }}
+                      />
                     </td>
                   </tr>
                 ))}

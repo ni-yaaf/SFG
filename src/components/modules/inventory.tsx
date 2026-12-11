@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, Kg, SectionCard, StatusBadge } from '@/components/shared';
+import { EmptyState, InlineSpinner, Money, Kg, SectionCard, StatCard, StatusBadge } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntryDialog, PurchaseForm, SpoilageForm, AdjustmentForm } from './daily-entry/entry-forms';
-import { fmtMVR, fmtPerKg } from '@/lib/money';
+import { fmtPerKg } from '@/lib/money';
 import { useAppCtx } from '@/store/app-ctx';
 
 // SFG — inventory: weighted-average stock by species, movements, valuation.
@@ -30,15 +30,14 @@ export function InventoryModule() {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <SectionCard title="Inventory value"><p className="text-lg font-semibold tabular">{fmtMVR(totalValue)}</p></SectionCard>
-        <SectionCard title="Species tracked"><p className="text-lg font-semibold tabular">{data?.species.length ?? 0}</p></SectionCard>
-        <SectionCard title="Low stock warnings">
-          {lowStock.length === 0 ? (
-            <p className="text-sm text-muted-foreground">None</p>
-          ) : (
-            <p className="text-sm font-medium text-[color:var(--gold)]">{lowStock.map((s) => s.name).join(', ')}</p>
-          )}
-        </SectionCard>
+        <StatCard label="Inventory value" cents={totalValue} tone="gold" />
+        <StatCard label="Species tracked" valueText={String(data?.species.length ?? 0)} />
+        <StatCard
+          label="Low stock warnings"
+          valueText={lowStock.length === 0 ? 'All healthy' : `${lowStock.length} species`}
+          hint={lowStock.length > 0 ? lowStock.map((s) => s.name).join(', ') : 'Above minimum kg threshold'}
+          tone={lowStock.length > 0 ? 'gold' : 'olive'}
+        />
       </div>
 
       <SectionCard

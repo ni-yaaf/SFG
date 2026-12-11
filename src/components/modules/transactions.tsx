@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { api, downloadCsv, useApi } from '@/lib/api-client';
 import { ConfirmButton, EmptyState, InlineSpinner, Money, SectionCard, StatusBadge } from '@/components/shared';
@@ -38,29 +38,39 @@ interface TxRow {
   requiresDoc: boolean;
 }
 
-export function TransactionsModule() {
+export function TransactionsModule({ params }: { params?: Record<string, unknown> }) {
   const ctx = useAppCtx((s) => s.ctx);
   const [q, setQ] = useState('');
   const [type, setType] = useState('');
   const [status, setStatus] = useState('');
   const [divisionId, setDivisionId] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => (typeof params?.openId === 'string' ? params.openId : null));
   const [importOpen, setImportOpen] = useState(false);
   const [csv, setCsv] = useState('');
+
+  useEffect(() => {
+    if (typeof params?.openId === 'string' && params.openId) {
+      setSelected(params.openId);
+    }
+  }, [params?.openId]);
 
   const query = new URLSearchParams({ page: String(page), pageSize: '50' });
   if (q) query.set('q', q);
   if (type) query.set('type', type);
   if (status) query.set('status', status);
   if (divisionId) query.set('divisionId', divisionId);
+  if (from) query.set('from', from);
+  if (to) query.set('to', to);
   const { data, loading, refresh } = useApi<{
     rows: TxRow[];
     total: number;
     page: number;
     pageSize: number;
     duplicateOf: Record<string, string>;
-  }>(`/api/transactions?${query.toString()}`, [q, type, status, divisionId, page]);
+  }>(`/api/transactions?${query.toString()}`, [q, type, status, divisionId, from, to, page]);
 
   const { data: detail, refresh: refreshDetail } = useApi<{
     transaction: TxRow & { reversedAt: string | null; reversedById: string | null; reversalOfId: string | null };
@@ -71,6 +81,7 @@ export function TransactionsModule() {
 
   const divisions = ctx?.divisions ?? [];
   const types = Object.entries(TX_TYPE_LABELS);
+  const hasFilters = Boolean(q || type || status || divisionId || from || to);
 
   return (
     <div className="space-y-4">
@@ -83,20 +94,28 @@ export function TransactionsModule() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() =>
-                downloadCsv(
-                  'SFG-transactions',
-                  ['Date', 'Ref', 'Type', 'Description', 'Method', 'Amount', 'Status'],
-                  (data?.rows ?? []).map((t) => [t.date.slice(0, 10), t.ref, t.type, t.description, t.method ?? '', (t.amountCents / 100).toFixed(2), t.status])
-                )
-              }
+              onClick={async () => {
+                try {
+                  const expQ = new URLSearchParams(query);
+                  expQ.set('page', '1');
+                  expQ.set('export', '1');
+                  const res = await api.get<{ rows: TxRow[] }>(`/api/transactions?${expQ.toString()}`);
+                  downloadCsv(
+                    'SFG-transactions',
+                    ['Date', 'Ref', 'Type', 'Description', 'Method', 'Amount', 'Status'],
+                    res.rows.map((t) => [t.date.slice(0, 10), t.ref, t.type, t.description, t.method ?? '', (t.amountCents / 100).toFixed(2), t.status])
+                  );
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : 'Export failed.');
+                }
+              }}
             >
               Export CSV
             </Button>
           </div>
         }
       >
-        <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <Input placeholder="Search description, reference…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
           <select className="h-9 rounded-md border bg-transparent px-2 text-sm" value={type} onChange={(e) => { setType(e.target.value); setPage(1); }}>
             <option value="">All types</option>
@@ -116,6 +135,33 @@ export function TransactionsModule() {
               <option key={d.id} value={d.id}>{d.name}</option>
             ))}
           </select>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">From</span>
+            <Input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">To</span>
+            <Input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} />
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="tabular">{data ? `${data.total} matching` : ''}</span>
+            {hasFilters ? (
+              <button
+                className="underline"
+                onClick={() => {
+                  setQ('');
+                  setType('');
+                  setStatus('');
+                  setDivisionId('');
+                  setFrom('');
+                  setTo('');
+                  setPage(1);
+                }}
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
           <div className="flex items-center justify-end gap-1">
             <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>←</Button>
             <span className="px-1 text-xs text-muted-foreground tabular">{data ? `${data.page}/${Math.max(1, Math.ceil(data.total / data.pageSize))}` : '…'}</span>

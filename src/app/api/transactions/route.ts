@@ -21,7 +21,8 @@ export const GET = guard(async (req: NextRequest) => {
   const from = u.searchParams.get('from');
   const to = u.searchParams.get('to');
   const page = Math.max(1, parseInt(u.searchParams.get('page') ?? '1', 10) || 1);
-  const pageSize = Math.min(200, Math.max(5, parseInt(u.searchParams.get('pageSize') ?? '50', 10) || 50));
+  const isExport = u.searchParams.get('export') === '1';
+  const pageSize = isExport ? 5000 : Math.min(200, Math.max(5, parseInt(u.searchParams.get('pageSize') ?? '50', 10) || 50));
   const sort = u.searchParams.get('sort') ?? 'date';
   const dir = u.searchParams.get('dir') === 'asc' ? 'asc' : 'desc';
 

@@ -2,13 +2,12 @@
 
 import { useState } from 'react';
 import { useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, SectionCard, StatusBadge } from '@/components/shared';
+import { EmptyState, InlineSpinner, Money, SectionCard, StatCard, StatusBadge } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntryDialog, LoanReceivedForm, LoanIssuedForm, LoanRepaymentForm } from './daily-entry/entry-forms';
-import { fmtMVR } from '@/lib/money';
 
 // SFG — loans & debts: payable and receivable, schedules, repayments.
 
@@ -40,9 +39,9 @@ export function LoansModule() {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <SectionCard title="SFG owes (payable)"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.payableOutstanding ?? 0)}</p></SectionCard>
-        <SectionCard title="Owed to SFG (receivable)"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.receivableOutstanding ?? 0)}</p></SectionCard>
-        <SectionCard title="Interest still due"><p className="text-lg font-semibold tabular">{fmtMVR(data?.totals.payableInterestDue ?? 0)}</p></SectionCard>
+        <StatCard label="SFG owes (payable)" cents={data?.totals.payableOutstanding ?? 0} tone={(data?.totals.payableOutstanding ?? 0) > 0 ? 'gold' : 'default'} />
+        <StatCard label="Owed to SFG (receivable)" cents={data?.totals.receivableOutstanding ?? 0} tone="olive" />
+        <StatCard label="Interest still due" cents={data?.totals.payableInterestDue ?? 0} />
       </div>
 
       <SectionCard
@@ -69,46 +68,54 @@ export function LoansModule() {
               <TabsTrigger value="payable">SFG owes ({payables.length})</TabsTrigger>
               <TabsTrigger value="receivable">Owed to SFG ({receivables.length})</TabsTrigger>
             </TabsList>
-            {(['payable', 'receivable'] as const).map((dir) => (
-              <TabsContent key={dir} value={dir} className="pt-3 space-y-3">
-                {(dir === 'payable' ? payables : receivables).map((l) => (
-                  <div key={l.id} className="rounded-lg border p-3">
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-semibold">{l.loanNo} — {l.counterparty} <StatusBadge status={l.status} /></p>
-                        <p className="text-xs text-muted-foreground">
-                          {l.direction === 'PAYABLE' ? 'SFG owes' : 'Owed to SFG'} · from {fmtDate(l.startDate)}
-                          {l.termMonths ? ` · ${l.termMonths} months` : ' · on demand'}
-                          {l.interestBp ? ` · ${(l.interestBp / 100).toFixed(1)}%` : ' · interest-free'}
-                        </p>
+            {(['payable', 'receivable'] as const).map((dir) => {
+              const list = dir === 'payable' ? payables : receivables;
+              return (
+                <TabsContent key={dir} value={dir} className="pt-3 space-y-3">
+                  {list.length === 0 ? (
+                    <EmptyState
+                      title={dir === 'payable' ? 'No loans owed by SFG' : 'No loans owed to SFG'}
+                      hint={dir === 'payable' ? 'Use Loan received when SFG borrows funds.' : 'Use Loan issued when SFG lends funds.'}
+                    />
+                  ) : list.map((l) => (
+                    <div key={l.id} className="rounded-lg border p-3">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold">{l.loanNo} — {l.counterparty} <StatusBadge status={l.status} /></p>
+                          <p className="text-xs text-muted-foreground">
+                            {l.direction === 'PAYABLE' ? 'SFG owes' : 'Owed to SFG'} · from {fmtDate(l.startDate)}
+                            {l.termMonths ? ` · ${l.termMonths} months` : ' · on demand'}
+                            {l.interestBp ? ` · ${(l.interestBp / 100).toFixed(1)}%` : ' · interest-free'}
+                          </p>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button size="sm" variant="outline" onClick={() => setDetailFor(l)}>Schedule & payments</Button>
+                          {l.status === 'ACTIVE' ? (
+                            <EntryDialog
+                              trigger={<Button size="sm">Repayment</Button>}
+                              title={`Repay ${l.loanNo}`}
+                              description={l.direction === 'PAYABLE' ? 'Principal reduces the loan; interest is an expense.' : 'Principal reduces the receivable; interest is income.'}
+                            >
+                              {(close) => <LoanRepaymentForm loanId={l.id} loanNo={l.loanNo} direction={l.direction} onDone={() => { close(); void refresh(); }} />}
+                            </EntryDialog>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="outline" onClick={() => setDetailFor(l)}>Schedule & payments</Button>
-                        {l.status === 'ACTIVE' ? (
-                          <EntryDialog
-                            trigger={<Button size="sm">Repayment</Button>}
-                            title={`Repay ${l.loanNo}`}
-                            description={l.direction === 'PAYABLE' ? 'Principal reduces the loan; interest is an expense.' : 'Principal reduces the receivable; interest is income.'}
-                          >
-                            {(close) => <LoanRepaymentForm loanId={l.id} loanNo={l.loanNo} direction={l.direction} onDone={() => { close(); void refresh(); }} />}
-                          </EntryDialog>
-                        ) : null}
+                      <div className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                        <p className="flex justify-between gap-2"><span className="text-muted-foreground">Principal</span><Money cents={l.principalCents} /></p>
+                        <p className="flex justify-between gap-2"><span className="text-muted-foreground">Repaid</span><Money cents={l.paidPrincipalCents} /></p>
+                        <p className="flex justify-between gap-2 font-semibold"><span className="text-muted-foreground">Outstanding principal</span><Money cents={l.remainingPrincipalCents} colored /></p>
+                        <p className="flex justify-between gap-2"><span className="text-muted-foreground">Interest due</span><Money cents={l.remainingInterestCents} /></p>
                       </div>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-[color:var(--olive)]" style={{ width: `${l.progressPct}%` }} />
+                      </div>
+                      <p className="mt-1 text-right text-[10px] text-muted-foreground tabular">{l.progressPct}% repaid</p>
                     </div>
-                    <div className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                      <p className="flex justify-between gap-2"><span className="text-muted-foreground">Principal</span><Money cents={l.principalCents} /></p>
-                      <p className="flex justify-between gap-2"><span className="text-muted-foreground">Repaid</span><Money cents={l.paidPrincipalCents} /></p>
-                      <p className="flex justify-between gap-2 font-semibold"><span className="text-muted-foreground">Outstanding principal</span><Money cents={l.remainingPrincipalCents} colored /></p>
-                      <p className="flex justify-between gap-2"><span className="text-muted-foreground">Interest due</span><Money cents={l.remainingInterestCents} /></p>
-                    </div>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-[color:var(--olive)]" style={{ width: `${l.progressPct}%` }} />
-                    </div>
-                    <p className="mt-1 text-right text-[10px] text-muted-foreground tabular">{l.progressPct}% repaid</p>
-                  </div>
-                ))}
-              </TabsContent>
-            ))}
+                  ))}
+                </TabsContent>
+              );
+            })}
           </Tabs>
         )}
       </SectionCard>

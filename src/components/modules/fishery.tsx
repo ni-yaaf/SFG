@@ -1,11 +1,11 @@
 'use client';
 
 import { useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, Kg, SectionCard, StatusBadge } from '@/components/shared';
+import { EmptyState, InlineSpinner, Money, Kg, SectionCard, StatCard, StatusBadge } from '@/components/shared';
 import { fmtDate } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { EntryDialog, TripForm } from './daily-entry/entry-forms';
-import { fmtMVR, fmtPerKg } from '@/lib/money';
+import { fmtPerKg } from '@/lib/money';
 
 // SFG — fishery operations: trips, catches, costs, per-trip profitability.
 
@@ -43,11 +43,11 @@ export function FisheryModule() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-4">
-        <SectionCard title="Total catch"><p className="text-lg font-semibold tabular">{(totals.weight / 1000).toFixed(1)} kg</p></SectionCard>
-        <SectionCard title="Trip costs"><p className="text-lg font-semibold tabular">{fmtMVR(totals.cost)}</p></SectionCard>
-        <SectionCard title="Revenue linked to trips"><p className="text-lg font-semibold tabular">{fmtMVR(totals.revenue)}</p></SectionCard>
-        <SectionCard title="Gross profit on linked sales"><p className="text-lg font-semibold tabular">{fmtMVR(totals.gross)}</p></SectionCard>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total catch" valueText={`${(totals.weight / 1000).toFixed(1)} kg`} tone="navy" />
+        <StatCard label="Trip costs" cents={totals.cost} />
+        <StatCard label="Revenue linked to trips" cents={totals.revenue} tone="gold" />
+        <StatCard label="Gross profit on linked sales" cents={totals.gross} tone={totals.gross >= 0 ? 'olive' : 'danger'} />
       </div>
 
       <SectionCard

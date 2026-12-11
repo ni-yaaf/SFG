@@ -21,10 +21,21 @@ export const GET = guard(async (req: NextRequest) => {
   const where: Record<string, unknown> = {};
   if (transactionId) where.transactionId = transactionId;
   const rows = await db.document.findMany({ where, orderBy: { createdAt: 'desc' } });
+  const txIds = [...new Set(rows.map((r) => r.transactionId).filter(Boolean) as string[])];
+  const txs = txIds.length ? await db.transaction.findMany({ where: { id: { in: txIds } }, select: { id: true, ref: true, description: true } }) : [];
+  const txById = new Map(txs.map((t) => [t.id, t]));
   const storageBytes = rows.reduce((s, d) => s + d.sizeBytes, 0);
   // Label for informational display only — never the actual (absolute) path.
   const storageLabel = process.env.SFG_STORAGE_DIR ? 'test storage directory' : 'db/storage';
-  return ok({ rows, storageBytes, storageDir: `${storageLabel} (server-side, auth-gated)` });
+  return ok({
+    rows: rows.map((r) => ({
+      ...r,
+      txRef: r.transactionId ? txById.get(r.transactionId)?.ref ?? null : null,
+      txDescription: r.transactionId ? txById.get(r.transactionId)?.description ?? null : null,
+    })),
+    storageBytes,
+    storageDir: `${storageLabel} (server-side, auth-gated)`,
+  });
 });
 
 export const POST = guard(async (req: NextRequest) => {

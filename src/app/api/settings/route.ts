@@ -14,6 +14,7 @@ export const GET = guard(async () => {
   return ok({
     ...s,
     geminiApiKey: s.geminiApiKey ? 'configured (hidden)' : '',
+    geminiEnvConfigured: Boolean(process.env.GEMINI_API_KEY),
     storage: { usedBytes: used, capBytes: cap, usagePct: cap ? Math.round((used / cap) * 100) : 0 },
   });
 });
@@ -41,7 +42,10 @@ export const PATCH = guard(async (req: NextRequest) => {
   if (body?.backupReminderDays !== undefined) data.backupReminderDays = num(body.backupReminderDays, 1, 90);
   if (body?.theme !== undefined && ['light', 'dark', 'system'].includes(body.theme)) data.theme = body.theme;
   if (body?.aiProvider !== undefined && ['glm', 'gemini'].includes(body.aiProvider)) data.aiProvider = body.aiProvider;
-  if (body?.geminiApiKey !== undefined) data.geminiApiKey = encryptSecret(String(body.geminiApiKey).trim()); // AES-256-GCM at rest
+  if (body?.geminiApiKey !== undefined) {
+    const trimmedKey = String(body.geminiApiKey).trim();
+    data.geminiApiKey = trimmedKey ? encryptSecret(trimmedKey) : '';
+  }
   if (body?.geminiModel !== undefined) data.geminiModel = String(body.geminiModel).slice(0, 60);
   if (body?.newPassword) {
     const user = await db.user.findFirst();
@@ -53,5 +57,9 @@ export const PATCH = guard(async (req: NextRequest) => {
     await db.user.update({ where: { id: user.id }, data: { passwordHash: hashPassword(String(body.newPassword)) } });
   }
   const updated = await db.settings.update({ where: { id: 'main' }, data });
-  return ok({ ...updated, geminiApiKey: updated.geminiApiKey ? 'configured (hidden)' : '' });
+  return ok({
+    ...updated,
+    geminiApiKey: updated.geminiApiKey ? 'configured (hidden)' : '',
+    geminiEnvConfigured: Boolean(process.env.GEMINI_API_KEY),
+  });
 });

@@ -3,20 +3,17 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { downloadXlsx, useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, Money, SectionCard } from '@/components/shared';
+import { EmptyState, InlineSpinner, Money, SectionCard, SegmentedControl } from '@/components/shared';
 import { fmtDate, resolvePreset } from '@/lib/dates';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { fmtMVR } from '@/lib/money';
-import { useAppCtx } from '@/store/app-ctx';
 
 // SFG — the eleven financial statements with periods and exports.
 
 export function StatementsModule() {
-  const ctx = useAppCtx((s) => s.ctx);
   const [preset, setPreset] = useState('this-year');
   const [tab, setTab] = useState('income');
-  const accounts = ctx?.accounts ?? [];
 
   const { data: income } = useApi<{
     revenue: { code: string; name: string; amount: number }[]; totalRevenue: number;
@@ -53,7 +50,7 @@ export function StatementsModule() {
 
   const presetObj = resolvePreset(preset)!;
   const exportKind: Record<string, string> = {
-    income: 'income', balance: 'balance-sheet', 'cash-flow': 'cash-flow', equity: 'equity', ar: 'ar', ap: 'ap', loans: 'loans', inventory: 'inventory', assets: 'inventory',
+    income: 'income', balance: 'balance-sheet', 'cash-flow': 'cash-flow', equity: 'equity', ar: 'ar', ap: 'ap', loans: 'loans', inventory: 'inventory', assets: 'assets',
   };
 
   return (
@@ -62,16 +59,18 @@ export function StatementsModule() {
         title="Financial statements"
         description={`Every statement reconciles with the general ledger. Period: ${presetObj.label}.`}
         action={
-          <div className="flex flex-wrap gap-2">
-            {['this-month', 'this-quarter', 'this-year', 'last-year', 'all'].map((p) => (
-              <button
-                key={p}
-                onClick={() => setPreset(p)}
-                className={`rounded-full border px-3 py-1 text-xs transition ${preset === p ? 'border-[color:var(--gold)] bg-[color:var(--gold-soft)]/60 font-medium' : 'hover:border-[color:var(--gold)]/50'}`}
-              >
-                {p.replace('-', ' ')}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              value={preset}
+              onChange={setPreset}
+              options={[
+                { id: 'this-month', label: 'This month' },
+                { id: 'this-quarter', label: 'This quarter' },
+                { id: 'this-year', label: 'This year' },
+                { id: 'last-year', label: 'Last year' },
+                { id: 'all', label: 'All' },
+              ]}
+            />
             {exportKind[tab] ? (
               <Button size="sm" variant="outline" onClick={() => void downloadXlsx(exportKind[tab], { preset })}>
                 Export XLSX
@@ -435,7 +434,6 @@ export function StatementsModule() {
           </TabsContent>
         </Tabs>
       </SectionCard>
-      <p className="hidden">{accounts.length}</p>
     </div>
   );
 }

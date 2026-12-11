@@ -66,12 +66,13 @@ export const PATCH = guard(async (req: NextRequest, { params }) => {
     if (!isAllowedUpload(file.name))
       throw new ApiError(`File type not allowed. Allowed extensions: ${ALLOWED_EXTENSIONS.join(', ')}.`);
     const { randomBytes } = await import('node:crypto');
-    const { writeFile } = await import('node:fs/promises');
+    const { mkdir, writeFile } = await import('node:fs/promises');
     const buf = Buffer.from(await file.arrayBuffer());
     // content check: the file must match its extension's signature (magic bytes)
     const magic = checkMagic(file.name, buf);
     if (!magic.ok) throw new ApiError(magic.error);
     const storageKey = `${randomBytes(12).toString('hex')}-${file.name.replace(/[^\w.-]/g, '_')}`;
+    await mkdir(STORAGE_DIR, { recursive: true });
     await writeFile(path.join(STORAGE_DIR, storageKey), buf);
     const replacement = await db.document.create({
       data: {

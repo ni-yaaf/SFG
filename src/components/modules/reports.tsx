@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useApi } from '@/lib/api-client';
-import { EmptyState, InlineSpinner, SectionCard } from '@/components/shared';
+import { EmptyState, InlineSpinner, SectionCard, SegmentedControl } from '@/components/shared';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { fmtMVR } from '@/lib/money';
 import { cn } from '@/lib/utils';
@@ -29,17 +29,16 @@ export function ReportsModule() {
         title="Analytics"
         description="Ratios and operating metrics from the posted ledger. Metrics that lack the required inputs display N/A — nothing is estimated to fill a gap."
         action={
-          <div className="flex flex-wrap gap-2">
-            {['this-month', 'this-quarter', 'this-year', 'last-year'].map((p) => (
-              <button
-                key={p}
-                onClick={() => setPreset(p)}
-                className={`rounded-full border px-3 py-1 text-xs transition ${preset === p ? 'border-[color:var(--gold)] bg-[color:var(--gold-soft)]/60 font-medium' : 'hover:border-[color:var(--gold)]/50'}`}
-              >
-                {p.replace('-', ' ')}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            value={preset}
+            onChange={setPreset}
+            options={[
+              { id: 'this-month', label: 'This month' },
+              { id: 'this-quarter', label: 'This quarter' },
+              { id: 'this-year', label: 'This year' },
+              { id: 'last-year', label: 'Last year' },
+            ]}
+          />
         }
       >
         {loading && !data ? (
@@ -55,30 +54,30 @@ export function ReportsModule() {
               <TabsTrigger value="comparisons" className="text-xs">Comparisons</TabsTrigger>
             </TabsList>
             {groups.map((g) => (
-              <TabsContent key={g} value={g} className="pt-3">
-                <div className="grid gap-2 sm:grid-cols-2">
+              <TabsContent key={g} value={g} className="pt-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {data.metrics.filter((m) => m.group === g).map((m) => (
-                    <div key={m.label} className="rounded-lg border p-3">
-                      <p className="text-xs font-medium">{m.label}</p>
-                      <p className={cn('mt-1 text-lg font-semibold tabular', m.value === null && 'text-muted-foreground')}>
+                    <div key={m.label} className="rounded-xl border border-border/80 bg-muted/15 p-4">
+                      <p className="text-xs font-medium text-muted-foreground">{m.label}</p>
+                      <p className={cn('mt-1.5 text-xl font-semibold tracking-tight tabular', m.value === null && 'text-base text-muted-foreground')}>
                         {m.value ?? 'N/A — insufficient data'}
                       </p>
-                      {m.hint ? <p className="mt-1 text-[11px] text-muted-foreground">{m.hint}</p> : null}
+                      {m.hint ? <p className="mt-1 text-xs text-muted-foreground">{m.hint}</p> : null}
                     </div>
                   ))}
                 </div>
               </TabsContent>
             ))}
-            <TabsContent value="comparisons" className="pt-3">
-              <div className="grid gap-2 sm:grid-cols-2">
+            <TabsContent value="comparisons" className="pt-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {(data.comparisons ?? []).map((c) => {
                   const pct = comparison(c);
                   return (
-                    <div key={c.label} className="rounded-lg border p-3">
-                      <p className="text-xs font-medium">{c.label}</p>
-                      <p className="mt-1 text-lg font-semibold tabular">{fmtMVR(c.current)}</p>
-                      <p className="mt-1 text-[11px] text-muted-foreground tabular">
-                        previous {c.previous === null ? '—' : fmtMVR(c.previous)}
+                    <div key={c.label} className="rounded-xl border border-border/80 bg-muted/15 p-4">
+                      <p className="text-xs font-medium text-muted-foreground">{c.label}</p>
+                      <p className="mt-1.5 text-xl font-semibold tracking-tight tabular">{fmtMVR(c.current)}</p>
+                      <p className="mt-1 text-xs text-muted-foreground tabular">
+                        Previous {c.previous === null ? '—' : fmtMVR(c.previous)}
                         {pct !== null ? ` · ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%` : ''}
                       </p>
                     </div>
