@@ -42,6 +42,8 @@ async function getActiveProvider(): Promise<{ provider: 'glm' | 'gemini'; gemini
       // legacy plaintext key — migrate to encrypted storage on first read
       await db.settings.update({ where: { id: 'main' }, data: { geminiApiKey: encryptSecret(key) } });
     }
+  } else if (process.env.GEMINI_API_KEY) {
+    key = process.env.GEMINI_API_KEY;
   }
   return { provider, geminiKey: key, geminiModel: s?.geminiModel || 'gemini-flash-latest' };
 }
